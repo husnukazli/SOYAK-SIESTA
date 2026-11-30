@@ -14,6 +14,7 @@ import {
   CloudSun,
   Download,
   Droplets,
+  Flag,
   Lock,
   MapPin,
   ShieldAlert,
@@ -51,6 +52,7 @@ interface CourtScheduleViewProps {
   onSelectDate: (dateStr: string) => void;
   session: AuthSession | null;
   onOpenResidentLogin: () => void;
+  onRequestNoShowReport: () => void;
   onSelectSlotToBook: (slot: ScheduleSlot) => void;
   onSelectSlotToCancel: (slot: ScheduleSlot) => void;
 }
@@ -81,6 +83,7 @@ export function CourtScheduleView({
   onSelectDate,
   session,
   onOpenResidentLogin,
+  onRequestNoShowReport,
   onSelectSlotToBook,
   onSelectSlotToCancel,
 }: CourtScheduleViewProps) {
@@ -517,6 +520,21 @@ export function CourtScheduleView({
             );
           })}
         </div>
+
+        {/* Wide, Low-Height Unused Reservation Report Button */}
+        <button
+          type="button"
+          onClick={onRequestNoShowReport}
+          className="w-full min-h-[42px] py-2 px-4 bg-amber-50/90 hover:bg-amber-100 border border-amber-300 rounded-xl flex items-center justify-between gap-3 text-xs font-semibold text-amber-950 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+        >
+          <span className="inline-flex items-center gap-2 min-w-0">
+            <Flag className="w-4 h-4 text-amber-700 shrink-0" aria-hidden="true" />
+            <span className="truncate">Kullanılmayan Rezervasyon Bildir</span>
+          </span>
+          <span className="text-[11px] font-bold text-amber-800 whitespace-nowrap shrink-0">
+            {session?.role === 'resident' ? 'Bildirim Oluştur →' : 'Daire Girişi ile Bildir →'}
+          </span>
+        </button>
 
         {error && (
           <div

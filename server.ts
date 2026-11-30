@@ -22,12 +22,14 @@ import {
   isAdminSetupNeeded,
   isPostgres,
   mapCourtClosureRow,
+  mapNoShowReportRow,
   mapPartnerPostRow,
   mapPartnerReplyRow,
   mapPenaltyRow,
   mapReservationRow,
   parseCookies,
   type RawCourtClosureRow,
+  type RawNoShowReportRow,
   type RawPartnerPostRow,
   type RawPartnerReplyRow,
   type RawPenaltyRow,
@@ -67,6 +69,8 @@ import type {
   BackupPartnerReplyRecord,
   ClosureReasonType,
   CourtClosureItem,
+  NoShowReportItem,
+  NoShowReportStatus,
   PartnerBoardResponse,
   PartnerFormat,
   PartnerPostStatus,
@@ -178,6 +182,81 @@ function isUniqueConstraintError(err: unknown): boolean {
   if (pgCode === '23505') return true;
   if (err instanceof Error && err.message.includes('UNIQUE constraint failed')) return true;
   return false;
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function isEmailNotificationsConfigured(): boolean {
+  return Boolean(
+    process.env.RESEND_API_KEY?.trim() && process.env.ADMIN_NOTIFICATION_EMAIL?.trim()
+  );
+}
+
+async function sendAdminNoShowEmail(report: NoShowReportItem): Promise<boolean> {
+  const apiKey = process.env.RESEND_API_KEY?.trim();
+  const toEmail = process.env.ADMIN_NOTIFICATION_EMAIL?.trim();
+  if (!apiKey || !toEmail) return false;
+
+  const fromEmail =
+    process.env.MAIL_FROM?.trim() || 'Soyak Siesta Tenis <onboarding@resend.dev>';
+  const hourRange = `${pad2(report.hour)}:00 - ${pad2(report.hour + 1)}:00`;
+  const subject = `[Soyak Siesta Tenis] Kullanılmayan Rezervasyon İhbarı · Daire ${report.reportedApartmentNo}`;
+  const noteText = report.note || 'Ek açıklama girilmedi.';
+  const textBody = [
+    'Soyak Siesta Tenis Kortu - Kullanılmayan Rezervasyon İhbarı',
+    `Tarih: ${report.dateStr}`,
+    `Saat: ${hourRange}`,
+    `Rezervasyon Sahibi: Daire ${report.reportedApartmentNo}`,
+    `İhbar Eden: Daire ${report.reporterApartmentNo}`,
+    `Not: ${noteText}`,
+    '',
+    'Detayları incelemek için Yönetim Paneli -> Kullanılmayan Rezervasyon İhbarları bölümünü açabilirsiniz.',
+  ].join('\n');
+
+  const htmlBody = `
+    <div style="font-family: Arial, sans-serif; color: #0f172a; line-height: 1.5;">
+      <h2 style="margin-bottom: 8px;">Kullanılmayan Rezervasyon İhbarı</h2>
+      <p style="margin: 4px 0;"><strong>Tarih:</strong> ${escapeHtml(report.dateStr)}</p>
+      <p style="margin: 4px 0;"><strong>Saat Dilimi:</strong> ${escapeHtml(hourRange)}</p>
+      <p style="margin: 4px 0;"><strong>Rezervasyon Sahibi:</strong> Daire ${escapeHtml(report.reportedApartmentNo)}</p>
+      <p style="margin: 4px 0;"><strong>İhbar Eden:</strong> Daire ${escapeHtml(report.reporterApartmentNo)}</p>
+      <p style="margin: 4px 0;"><strong>Açıklama:</strong> ${escapeHtml(noteText)}</p>
+    </div>
+  `;
+
+  try {
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: fromEmail,
+        to: [toEmail],
+        subject,
+        text: textBody,
+        html: htmlBody,
+      }),
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) {
+      const errBody = await res.text().catch(() => '');
+      console.warn(`Admin email notification failed (${res.status}):`, errBody.slice(0, 200));
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.warn('Admin email notification error:', (err as Error)?.message);
+    return false;
+  }
 }
 
 async function startServer() {
@@ -910,23 +989,46 @@ async function startServer() {
 
   // --- ADMIN ROUTES ---
 
+  app.get('/api/admin/notifications', requireAuth('admin'), async (_req, res) => {
+    try {
+      const row = await db.queryOne<{ cnt: number | string }>(
+        "SELECT COUNT(*) as cnt FROM no_show_reports WHERE status = 'pending'"
+      );
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ pendingNoShowCount: Number(row?.cnt ?? 0) });
+    } catch (err) {
+      console.error('Admin notifications error:', err);
+      res.status(500).json({ error: 'Bildirim sayısı alınamadı.' });
+    }
+  });
+
   app.get('/api/admin/overview', requireAuth('admin'), async (_req, res) => {
     try {
       const clock = getClockNow();
-      const [apartments, reservationRows, penaltyRows, closureRows] = await Promise.all([
-        getAllApartmentSummaries(clock.nowMs, { includePasscodes: true }),
-        db.queryAll<RawReservationRow>('SELECT * FROM reservations ORDER BY start_ms DESC LIMIT 1500'),
-        db.queryAll<RawPenaltyRow>('SELECT * FROM penalties ORDER BY created_at_ms DESC LIMIT 1500'),
-        db.queryAll<RawCourtClosureRow>(
-          'SELECT * FROM court_closures ORDER BY date_str DESC, hour ASC LIMIT 1000'
-        ),
-      ]);
+      const [apartments, reservationRows, penaltyRows, closureRows, noShowRows] =
+        await Promise.all([
+          getAllApartmentSummaries(clock.nowMs, { includePasscodes: true }),
+          db.queryAll<RawReservationRow>('SELECT * FROM reservations ORDER BY start_ms DESC LIMIT 1500'),
+          db.queryAll<RawPenaltyRow>('SELECT * FROM penalties ORDER BY created_at_ms DESC LIMIT 1500'),
+          db.queryAll<RawCourtClosureRow>(
+            'SELECT * FROM court_closures ORDER BY date_str DESC, hour ASC LIMIT 1000'
+          ),
+          db.queryAll<RawNoShowReportRow>(
+            'SELECT * FROM no_show_reports ORDER BY created_at_ms DESC LIMIT 500'
+          ),
+        ]);
+
+      const noShowReports = noShowRows.map(mapNoShowReportRow);
+      const pendingNoShowCount = noShowReports.filter((r) => r.status === 'pending').length;
 
       const payload: AdminOverviewResponse = {
         apartments,
         reservations: reservationRows.map(mapReservationRow),
         penalties: penaltyRows.map(mapPenaltyRow),
         closures: closureRows.map(mapCourtClosureRow),
+        noShowReports,
+        pendingNoShowCount,
+        emailNotificationsConfigured: isEmailNotificationsConfigured(),
         nowMs: clock.nowMs,
         todayStr: clock.dateStr,
         databaseMode: isPostgres ? 'postgres' : 'sqlite',
@@ -942,24 +1044,26 @@ async function startServer() {
   app.get('/api/admin/backup', requireAuth('admin'), async (_req, res) => {
     try {
       const clock = getClockNow();
-      const [aptRows, resRows, penRows, postRows, replyRows, closureRows] = await Promise.all([
-        db.queryAll<{
-          apartment_no: string;
-          resident_label: string;
-          password_hash: string | null;
-          password_encrypted: string | null;
-          ban_until_ms: number | string | null;
-          ban_reason: string | null;
-          created_at_ms: number | string;
-        }>(
-          'SELECT apartment_no, resident_label, password_hash, password_encrypted, ban_until_ms, ban_reason, created_at_ms FROM apartments'
-        ),
-        db.queryAll<RawReservationRow>('SELECT * FROM reservations ORDER BY id ASC'),
-        db.queryAll<RawPenaltyRow>('SELECT * FROM penalties ORDER BY id ASC'),
-        db.queryAll<RawPartnerPostRow>('SELECT * FROM partner_posts ORDER BY id ASC'),
-        db.queryAll<RawPartnerReplyRow>('SELECT * FROM partner_replies ORDER BY id ASC'),
-        db.queryAll<RawCourtClosureRow>('SELECT * FROM court_closures ORDER BY id ASC'),
-      ]);
+      const [aptRows, resRows, penRows, postRows, replyRows, closureRows, noShowRows] =
+        await Promise.all([
+          db.queryAll<{
+            apartment_no: string;
+            resident_label: string;
+            password_hash: string | null;
+            password_encrypted: string | null;
+            ban_until_ms: number | string | null;
+            ban_reason: string | null;
+            created_at_ms: number | string;
+          }>(
+            'SELECT apartment_no, resident_label, password_hash, password_encrypted, ban_until_ms, ban_reason, created_at_ms FROM apartments'
+          ),
+          db.queryAll<RawReservationRow>('SELECT * FROM reservations ORDER BY id ASC'),
+          db.queryAll<RawPenaltyRow>('SELECT * FROM penalties ORDER BY id ASC'),
+          db.queryAll<RawPartnerPostRow>('SELECT * FROM partner_posts ORDER BY id ASC'),
+          db.queryAll<RawPartnerReplyRow>('SELECT * FROM partner_replies ORDER BY id ASC'),
+          db.queryAll<RawCourtClosureRow>('SELECT * FROM court_closures ORDER BY id ASC'),
+          db.queryAll<RawNoShowReportRow>('SELECT * FROM no_show_reports ORDER BY id ASC'),
+        ]);
 
       const apartments: BackupApartmentRecord[] = aptRows
         .sort((a, b) => sortApartmentNumbers(a.apartment_no, b.apartment_no))
@@ -1012,6 +1116,7 @@ async function startServer() {
           partnerPosts,
           partnerReplies,
           courtClosures: closureRows.map(mapCourtClosureRow),
+          noShowReports: noShowRows.map(mapNoShowReportRow),
         },
       };
 
@@ -1038,6 +1143,7 @@ async function startServer() {
       const rawPosts = Array.isArray(rawData.partnerPosts) ? rawData.partnerPosts : [];
       const rawReplies = Array.isArray(rawData.partnerReplies) ? rawData.partnerReplies : [];
       const rawClosures = Array.isArray(rawData.courtClosures) ? rawData.courtClosures : [];
+      const rawNoShows = Array.isArray(rawData.noShowReports) ? rawData.noShowReports : [];
 
       if (!rawApts || rawApts.length > 5000 || rawRes.length > 50000 || rawPen.length > 50000) {
         res.status(400).json({ error: 'Yedek dosyası içeriği geçersiz veya sınırları aşıyor.' });
@@ -1295,7 +1401,61 @@ async function startServer() {
         });
       }
 
+      const cleanNoShows: NoShowReportItem[] = [];
+      const noShowIdSet = new Set<number>();
+      for (const item of rawNoShows) {
+        if (!item || typeof item !== 'object') continue;
+        const n = item as Partial<NoShowReportItem>;
+        const id = Number(n.id);
+        const reporterApt = typeof n.reporterApartmentNo === 'string' ? n.reporterApartmentNo.trim() : '';
+        const reportedApt = typeof n.reportedApartmentNo === 'string' ? n.reportedApartmentNo.trim() : '';
+        const dateStr = typeof n.dateStr === 'string' ? n.dateStr.trim() : '';
+        const hour = Number(n.hour);
+        const status: NoShowReportStatus =
+          n.status === 'pending' || n.status === 'reviewed' || n.status === 'dismissed'
+            ? n.status
+            : 'pending';
+        if (
+          !Number.isInteger(id) ||
+          id <= 0 ||
+          noShowIdSet.has(id) ||
+          !aptSet.has(reporterApt) ||
+          !reportedApt ||
+          !isValidDateStr(dateStr) ||
+          !Number.isInteger(hour) ||
+          hour < COURT_OPEN_HOUR ||
+          hour >= COURT_CLOSE_HOUR
+        ) {
+          continue;
+        }
+        noShowIdSet.add(id);
+        const linkedResId =
+          n.reservationId !== null && n.reservationId !== undefined && resIdSet.has(Number(n.reservationId))
+            ? Number(n.reservationId)
+            : null;
+        cleanNoShows.push({
+          id,
+          reservationId: linkedResId,
+          reportedApartmentNo: reportedApt.slice(0, 24),
+          reporterApartmentNo: reporterApt,
+          dateStr,
+          hour,
+          note: typeof n.note === 'string' ? n.note.slice(0, 300) : null,
+          status,
+          adminNote: typeof n.adminNote === 'string' ? n.adminNote.slice(0, 300) : null,
+          createdAtMs:
+            typeof n.createdAtMs === 'number' && Number.isFinite(n.createdAtMs)
+              ? n.createdAtMs
+              : Date.now(),
+          reviewedAtMs:
+            typeof n.reviewedAtMs === 'number' && Number.isFinite(n.reviewedAtMs)
+              ? n.reviewedAtMs
+              : null,
+        });
+      }
+
       await withTransaction(async (tx) => {
+        await tx.execute('DELETE FROM no_show_reports');
         await tx.execute('DELETE FROM court_closures');
         await tx.execute('DELETE FROM partner_replies');
         await tx.execute('DELETE FROM partner_posts');
@@ -1399,6 +1559,26 @@ async function startServer() {
           );
         }
 
+        for (const n of cleanNoShows) {
+          await tx.execute(
+            `INSERT INTO no_show_reports (id, reservation_id, reported_apartment_no, reporter_apartment_no, date_str, hour, note, status, admin_note, created_at_ms, reviewed_at_ms)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [
+              n.id,
+              n.reservationId,
+              n.reportedApartmentNo,
+              n.reporterApartmentNo,
+              n.dateStr,
+              n.hour,
+              n.note,
+              n.status,
+              n.adminNote,
+              n.createdAtMs,
+              n.reviewedAtMs,
+            ]
+          );
+        }
+
         if (isPostgres) {
           for (const tbl of [
             'reservations',
@@ -1406,6 +1586,7 @@ async function startServer() {
             'partner_posts',
             'partner_replies',
             'court_closures',
+            'no_show_reports',
           ]) {
             await tx.execute(
               `SELECT setval(pg_get_serial_sequence('${tbl}', 'id'), COALESCE((SELECT MAX(id) FROM ${tbl}), 1), (SELECT COUNT(*) > 0 FROM ${tbl}))`
@@ -1417,6 +1598,7 @@ async function startServer() {
       broadcastEvent({ type: 'directory:changed' });
       broadcastEvent({ type: 'partner:changed' });
       broadcastEvent({ type: 'closure:changed' });
+      broadcastEvent({ type: 'noshows:changed' });
 
       res.json({
         ok: true,
@@ -1427,6 +1609,7 @@ async function startServer() {
           partnerPosts: cleanPosts.length,
           partnerReplies: cleanReplies.length,
           courtClosures: cleanClosures.length,
+          noShowReports: cleanNoShows.length,
         },
       });
     } catch (err) {
@@ -1926,6 +2109,166 @@ async function startServer() {
     } catch (err) {
       console.error('Delete court closure error:', err);
       res.status(500).json({ error: 'Kort kapatma kaydı kaldırılırken hata oluştu.' });
+    }
+  });
+
+  // --- NO-SHOW REPORT ROUTES (Kullanılmayan Rezervasyon Bildirimi) ---
+
+  // Resident reports an active reserved slot today where the court is unused
+  app.post('/api/no-show-reports', requireAuth('resident'), async (req: AuthenticatedRequest, res) => {
+    try {
+      const reporterAptNo = req.session!.apartmentNo!;
+      const dateStr = typeof req.body?.dateStr === 'string' ? req.body.dateStr.trim() : '';
+      const hour = Number(req.body?.hour);
+      const noteRaw = typeof req.body?.note === 'string' ? req.body.note.trim() : '';
+
+      const clock = getClockNow();
+      if (!isValidDateStr(dateStr) || dateStr !== clock.dateStr) {
+        res.status(400).json({
+          error: 'Yalnızca bugünkü kullanılmayan rezervasyonlar için bildirim gönderilebilir.',
+        });
+        return;
+      }
+      if (!Number.isInteger(hour) || hour < COURT_OPEN_HOUR || hour >= COURT_CLOSE_HOUR) {
+        res.status(400).json({ error: 'Geçersiz saat seçimi (07:00 - 23:00).' });
+        return;
+      }
+      if (noteRaw.length > 300) {
+        res.status(400).json({ error: 'Açıklama notu en fazla 300 karakter olabilir.' });
+        return;
+      }
+
+      const { startMs } = getSlotBoundsMs(dateStr, hour);
+      if (startMs > clock.nowMs) {
+        res.status(400).json({
+          error: 'Henüz başlangıç saati gelmemiş bir rezervasyon için ihbar oluşturulamaz.',
+        });
+        return;
+      }
+
+      const activeRes = await db.queryOne<RawReservationRow>(
+        "SELECT * FROM reservations WHERE date_str = ? AND hour = ? AND status = 'active'",
+        [dateStr, hour]
+      );
+      if (!activeRes) {
+        res.status(404).json({ error: 'Bu saat dilimi için aktif bir rezervasyon bulunamadı.' });
+        return;
+      }
+      if (activeRes.apartment_no === reporterAptNo) {
+        res.status(400).json({ error: 'Kendi dairenizin rezervasyonunu ihbar edemezsiniz.' });
+        return;
+      }
+
+      const existingPending = await db.queryOne<{ id: number | string }>(
+        "SELECT id FROM no_show_reports WHERE reporter_apartment_no = ? AND date_str = ? AND hour = ? AND status = 'pending'",
+        [reporterAptNo, dateStr, hour]
+      );
+      if (existingPending) {
+        res.status(409).json({
+          error: 'Bu saat dilimi için yöneticiye iletilmiş bekleyen bir ihbarınız zaten bulunuyor.',
+        });
+        return;
+      }
+
+      const insertedId = await db.insertReturningId(
+        `INSERT INTO no_show_reports
+         (reservation_id, reported_apartment_no, reporter_apartment_no, date_str, hour, note, status, admin_note, created_at_ms, reviewed_at_ms)
+         VALUES (?, ?, ?, ?, ?, ?, 'pending', NULL, ?, NULL)`,
+        [
+          Number(activeRes.id),
+          activeRes.apartment_no,
+          reporterAptNo,
+          dateStr,
+          hour,
+          noteRaw || null,
+          clock.nowMs,
+        ]
+      );
+
+      const createdRow = await db.queryOne<RawNoShowReportRow>(
+        'SELECT * FROM no_show_reports WHERE id = ?',
+        [insertedId]
+      );
+      if (!createdRow) {
+        res.status(500).json({ error: 'İhbar kaydedildi ancak okunamadı.' });
+        return;
+      }
+
+      const report = mapNoShowReportRow(createdRow);
+      broadcastEvent({ type: 'noshows:changed' });
+
+      const emailSent = await sendAdminNoShowEmail(report);
+
+      res.status(201).json({ report, emailSent });
+    } catch (err) {
+      if (isUniqueConstraintError(err)) {
+        res.status(409).json({
+          error: 'Bu saat dilimi için yöneticiye iletilmiş bekleyen bir ihbarınız zaten bulunuyor.',
+        });
+        return;
+      }
+      console.error('Create no-show report error:', err);
+      res.status(500).json({ error: 'İhbar gönderilirken bir hata oluştu.' });
+    }
+  });
+
+  // Admin updates no-show report status (reviewed / dismissed)
+  app.patch('/api/admin/no-show-reports/:id', requireAuth('admin'), async (req, res) => {
+    try {
+      const reportId = Number(req.params.id);
+      if (!Number.isInteger(reportId) || reportId <= 0) {
+        res.status(400).json({ error: 'Geçersiz ihbar numarası.' });
+        return;
+      }
+      const nextStatus = req.body?.status;
+      if (nextStatus !== 'reviewed' && nextStatus !== 'dismissed') {
+        res.status(400).json({ error: 'Geçersiz ihbar durumu.' });
+        return;
+      }
+      const adminNoteRaw =
+        typeof req.body?.adminNote === 'string' ? req.body.adminNote.trim().slice(0, 300) : '';
+
+      const existing = await db.queryOne<{ id: number | string }>(
+        'SELECT id FROM no_show_reports WHERE id = ?',
+        [reportId]
+      );
+      if (!existing) {
+        res.status(404).json({ error: 'İhbar kaydı bulunamadı.' });
+        return;
+      }
+
+      const clock = getClockNow();
+      await db.execute(
+        'UPDATE no_show_reports SET status = ?, admin_note = ?, reviewed_at_ms = ? WHERE id = ?',
+        [nextStatus, adminNoteRaw || null, clock.nowMs, reportId]
+      );
+
+      broadcastEvent({ type: 'noshows:changed' });
+      res.json({ ok: true, status: nextStatus });
+    } catch (err) {
+      console.error('Update no-show report error:', err);
+      res.status(500).json({ error: 'İhbar durumu güncellenemedi.' });
+    }
+  });
+
+  // Admin deletes a no-show report
+  app.delete('/api/admin/no-show-reports/:id', requireAuth('admin'), async (req, res) => {
+    try {
+      const reportId = Number(req.params.id);
+      if (!Number.isInteger(reportId) || reportId <= 0) {
+        res.status(400).json({ error: 'Geçersiz ihbar numarası.' });
+        return;
+      }
+      const info = await db.execute('DELETE FROM no_show_reports WHERE id = ?', [reportId]);
+      if (info.changes === 0) {
+        res.status(404).json({ error: 'İhbar kaydı bulunamadı.' });
+        return;
+      }
+      broadcastEvent({ type: 'noshows:changed' });
+      res.json({ ok: true });
+    } catch (err) {
+      console.error('Delete no-show report error:', err);
+      res.status(500).json({ error: 'İhbar kaydı silinemedi.' });
     }
   });
 

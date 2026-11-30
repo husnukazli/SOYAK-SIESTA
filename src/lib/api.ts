@@ -2,6 +2,7 @@ import type {
   AdminOverviewResponse,
   AuthSession,
   ClosureReasonType,
+  NoShowReportItem,
   PartnerBoardResponse,
   PartnerFormat,
   PartnerPostItem,
@@ -159,6 +160,13 @@ export const api = {
   getAdminOverview: (token: string) =>
     apiFetch<AdminOverviewResponse>('/api/admin/overview', {}, token),
 
+  getAdminNotifications: (token: string) =>
+    apiFetch<{ pendingNoShowCount: number }>(
+      '/api/admin/notifications',
+      { cache: 'no-store' },
+      token
+    ),
+
   getAdminBackup: (token: string) =>
     apiFetch<SystemBackupPayload>('/api/admin/backup', {}, token),
 
@@ -172,6 +180,7 @@ export const api = {
         partnerPosts: number;
         partnerReplies: number;
         courtClosures?: number;
+        noShowReports?: number;
       };
     }>(
       '/api/admin/restore',
@@ -293,6 +302,40 @@ export const api = {
   adminDeleteClosuresByDate: (token: string, dateStr: string) =>
     apiFetch<{ deletedCount: number }>(
       `/api/admin/closures/by-date/${encodeURIComponent(dateStr)}`,
+      { method: 'DELETE' },
+      token
+    ),
+
+  createNoShowReport: (
+    token: string,
+    payload: { dateStr: string; hour: number; note?: string }
+  ) =>
+    apiFetch<{ report: NoShowReportItem; emailSent: boolean }>(
+      '/api/no-show-reports',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+      token
+    ),
+
+  adminUpdateNoShowReport: (
+    token: string,
+    reportId: number,
+    payload: { status: 'reviewed' | 'dismissed'; adminNote?: string }
+  ) =>
+    apiFetch<{ ok: boolean; status: 'reviewed' | 'dismissed' }>(
+      `/api/admin/no-show-reports/${reportId}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      },
+      token
+    ),
+
+  adminDeleteNoShowReport: (token: string, reportId: number) =>
+    apiFetch<{ ok: boolean }>(
+      `/api/admin/no-show-reports/${reportId}`,
       { method: 'DELETE' },
       token
     ),

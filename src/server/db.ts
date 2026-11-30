@@ -8,6 +8,8 @@ import type {
   AuthSession,
   ClosureReasonType,
   CourtClosureItem,
+  NoShowReportItem,
+  NoShowReportStatus,
   PartnerFormat,
   PartnerPostItem,
   PartnerPostStatus,
@@ -271,6 +273,27 @@ export async function initDatabase(): Promise<void> {
 
       CREATE UNIQUE INDEX IF NOT EXISTS idx_court_closures_date_hour
         ON court_closures(date_str, hour);
+
+      CREATE TABLE IF NOT EXISTS no_show_reports (
+        id SERIAL PRIMARY KEY,
+        reservation_id INTEGER REFERENCES reservations(id) ON DELETE SET NULL,
+        reported_apartment_no TEXT NOT NULL,
+        reporter_apartment_no TEXT NOT NULL REFERENCES apartments(apartment_no) ON DELETE CASCADE,
+        date_str TEXT NOT NULL,
+        hour INTEGER NOT NULL,
+        note TEXT,
+        status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'reviewed', 'dismissed')),
+        admin_note TEXT,
+        created_at_ms BIGINT NOT NULL,
+        reviewed_at_ms BIGINT
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_no_show_reports_status_created
+        ON no_show_reports(status, created_at_ms DESC);
+
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_no_show_unique_per_reporter_slot
+        ON no_show_reports(reporter_apartment_no, date_str, hour)
+        WHERE status = 'pending';
     `);
   } else {
     if (!sqliteDb) {
@@ -376,6 +399,27 @@ export async function initDatabase(): Promise<void> {
 
       CREATE UNIQUE INDEX IF NOT EXISTS idx_court_closures_date_hour
         ON court_closures(date_str, hour);
+
+      CREATE TABLE IF NOT EXISTS no_show_reports (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        reservation_id INTEGER REFERENCES reservations(id) ON DELETE SET NULL,
+        reported_apartment_no TEXT NOT NULL,
+        reporter_apartment_no TEXT NOT NULL REFERENCES apartments(apartment_no) ON DELETE CASCADE,
+        date_str TEXT NOT NULL,
+        hour INTEGER NOT NULL,
+        note TEXT,
+        status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'reviewed', 'dismissed')),
+        admin_note TEXT,
+        created_at_ms INTEGER NOT NULL,
+        reviewed_at_ms INTEGER
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_no_show_reports_status_created
+        ON no_show_reports(status, created_at_ms DESC);
+
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_no_show_unique_per_reporter_slot
+        ON no_show_reports(reporter_apartment_no, date_str, hour)
+        WHERE status = 'pending';
     `);
 
     const cols = conn.prepare('PRAGMA table_info(apartments)').all() as { name: string }[];
@@ -683,6 +727,36 @@ export function mapCourtClosureRow(row: RawCourtClosureRow): CourtClosureItem {
     reasonType: row.reason_type,
     reasonText: row.reason_text,
     createdAtMs: Number(row.created_at_ms),
+  };
+}
+
+export interface RawNoShowReportRow {
+  id: number | string;
+  reservation_id: number | string | null;
+  reported_apartment_no: string;
+  reporter_apartment_no: string;
+  date_str: string;
+  hour: number | string;
+  note: string | null;
+  status: NoShowReportStatus;
+  admin_note: string | null;
+  created_at_ms: number | string;
+  reviewed_at_ms: number | string | null;
+}
+
+export function mapNoShowReportRow(row: RawNoShowReportRow): NoShowReportItem {
+  return {
+    id: Number(row.id),
+    reservationId: row.reservation_id !== null ? Number(row.reservation_id) : null,
+    reportedApartmentNo: row.reported_apartment_no,
+    reporterApartmentNo: row.reporter_apartment_no,
+    dateStr: row.date_str,
+    hour: Number(row.hour),
+    note: row.note,
+    status: row.status,
+    adminNote: row.admin_note,
+    createdAtMs: Number(row.created_at_ms),
+    reviewedAtMs: row.reviewed_at_ms !== null ? Number(row.reviewed_at_ms) : null,
   };
 }
 

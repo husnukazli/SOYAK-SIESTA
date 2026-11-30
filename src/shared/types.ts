@@ -21,6 +21,22 @@ export interface CourtClosureItem {
   createdAtMs: number;
 }
 
+export type NoShowReportStatus = 'pending' | 'reviewed' | 'dismissed';
+
+export interface NoShowReportItem {
+  id: number;
+  reservationId: number | null;
+  reportedApartmentNo: string;
+  reporterApartmentNo: string;
+  dateStr: string;
+  hour: number;
+  note: string | null;
+  status: NoShowReportStatus;
+  adminNote: string | null;
+  createdAtMs: number;
+  reviewedAtMs: number | null;
+}
+
 export interface AuthSession {
   role: 'resident' | 'admin';
   apartmentNo?: string;
@@ -129,6 +145,9 @@ export interface AdminOverviewResponse {
   reservations: ReservationItem[];
   penalties: PenaltyItem[];
   closures: CourtClosureItem[];
+  noShowReports: NoShowReportItem[];
+  pendingNoShowCount: number;
+  emailNotificationsConfigured: boolean;
   nowMs: number;
   todayStr: string;
   databaseMode?: 'postgres' | 'sqlite';
@@ -180,6 +199,7 @@ export interface SystemBackupPayload {
     partnerPosts: BackupPartnerPostRecord[];
     partnerReplies: BackupPartnerReplyRecord[];
     courtClosures?: CourtClosureItem[];
+    noShowReports?: NoShowReportItem[];
   };
 }
 
@@ -240,6 +260,9 @@ export type RealtimeEvent =
   | {
       type: 'closure:changed';
       dateStr?: string;
+    }
+  | {
+      type: 'noshows:changed';
     };
 
 export interface WeatherHourlySlot {

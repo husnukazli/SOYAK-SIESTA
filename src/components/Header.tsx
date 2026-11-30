@@ -17,6 +17,7 @@ interface HeaderProps {
   session: AuthSession | null;
   onOpenResidentLogin: () => void;
   onLogout: () => void;
+  adminPendingNoShows?: number;
 }
 
 const LOGO_URL = '/assets/aistudio/image_457df46a.png';
@@ -27,6 +28,7 @@ export function Header({
   session,
   onOpenResidentLogin,
   onLogout,
+  adminPendingNoShows = 0,
 }: HeaderProps) {
   const isResident = session?.role === 'resident';
 
@@ -76,6 +78,8 @@ export function Header({
             {navItems.map((item) => {
               const isActive = activeTab === item.id;
               const Icon = item.Icon;
+              const badgeCount =
+                item.id === 'admin' && session?.role === 'admin' ? adminPendingNoShows : 0;
               return (
                 <button
                   key={item.id}
@@ -92,6 +96,11 @@ export function Header({
                     aria-hidden="true"
                   />
                   <span>{item.label}</span>
+                  {badgeCount > 0 && (
+                    <span className="ml-0.5 min-w-[18px] h-[18px] px-1 inline-flex items-center justify-center rounded-full bg-red-600 text-white font-mono text-[10px] font-bold tabular-nums">
+                      {badgeCount}
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -136,6 +145,8 @@ export function Header({
         {navItems.map((item) => {
           const isActive = activeTab === item.id;
           const Icon = item.Icon;
+          const badgeCount =
+            item.id === 'admin' && session?.role === 'admin' ? adminPendingNoShows : 0;
           return (
             <button
               key={item.id}
@@ -144,13 +155,18 @@ export function Header({
               className="flex flex-col items-center justify-center min-h-[48px] py-1 px-0.5 rounded-xl transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700"
             >
               <div
-                className={`w-11 h-7 rounded-xl flex items-center justify-center transition-colors ${
+                className={`relative w-11 h-7 rounded-xl flex items-center justify-center transition-colors ${
                   isActive
                     ? 'bg-emerald-700 text-white'
                     : 'bg-slate-100 text-slate-600'
                 }`}
               >
                 <Icon className="w-4 h-4" aria-hidden="true" />
+                {badgeCount > 0 && (
+                  <span className="absolute -top-1 -right-1 min-w-[16px] h-[16px] px-1 inline-flex items-center justify-center rounded-full bg-red-600 text-white font-mono text-[9px] font-bold tabular-nums">
+                    {badgeCount}
+                  </span>
+                )}
               </div>
               <span
                 className={`text-[10px] mt-1 leading-none whitespace-nowrap ${

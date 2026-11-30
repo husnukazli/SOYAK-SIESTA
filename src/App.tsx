@@ -6,6 +6,7 @@ import { BookingModal } from './components/BookingModal';
 import { CancelModal } from './components/CancelModal';
 import { CourtScheduleView } from './components/CourtScheduleView';
 import { Header, type ActiveTab } from './components/Header';
+import { NoShowReportModal } from './components/NoShowReportModal';
 import { PartnerBoardView } from './components/PartnerBoardView';
 import { ResidentPortalView } from './components/ResidentPortalView';
 import { RulesView } from './components/RulesView';
@@ -53,6 +54,9 @@ export default function App() {
   const [weather, setWeather] = useState<WeatherResponse | null>(null);
 
   const [authModalOpen, setAuthModalOpen] = useState<boolean>(false);
+  const [pendingNoShowReport, setPendingNoShowReport] = useState<boolean>(false);
+  const [noShowModalOpen, setNoShowModalOpen] = useState<boolean>(false);
+  const [adminPendingNoShows, setAdminPendingNoShows] = useState<number>(0);
   const [bookingSlot, setBookingSlot] = useState<ScheduleSlot | null>(null);
   const [cancelTarget, setCancelTarget] = useState<{
     id: number;
@@ -160,6 +164,25 @@ export default function App() {
     };
   }, []);
 
+  const refreshAdminNotifications = useCallback(() => {
+    if (session?.role !== 'admin') {
+      setAdminPendingNoShows(0);
+      return;
+    }
+    api
+      .getAdminNotifications(session.token)
+      .then((res) => {
+        setAdminPendingNoShows(res.pendingNoShowCount);
+      })
+      .catch(() => {
+        // Non-blocking badge refresh
+      });
+  }, [session]);
+
+  useEffect(() => {
+    refreshAdminNotifications();
+  }, [refreshAdminNotifications, portalRefreshTick]);
+
   const handleRealtimeEvent = useCallback(
     (event: RealtimeEvent) => {
       if (event.type === 'schedule:changed') {
@@ -187,6 +210,8 @@ export default function App() {
         setPortalRefreshTick((n) => n + 1);
       } else if (event.type === 'closure:changed') {
         loadSchedule();
+        setPortalRefreshTick((n) => n + 1);
+      } else if (event.type === 'noshows:changed') {
         setPortalRefreshTick((n) => n + 1);
       }
     },
@@ -217,6 +242,16 @@ export default function App() {
     loadSchedule(dateStr);
   };
 
+  const handleRequestNoShowReport = () => {
+    if (session?.role === 'resident') {
+      setNoShowModalOpen(true);
+      return;
+    }
+    setPendingNoShowReport(true);
+    loadAuthStatus();
+    setAuthModalOpen(true);
+  };
+
   const handleAuthenticated = (newSession: AuthSession) => {
     setSession(newSession);
     if (newSession.role === 'resident' && activeTab === 'admin') {
@@ -231,12 +266,21 @@ export default function App() {
     });
     if (newSession.role === 'resident') {
       loadSchedule();
+      if (pendingNoShowReport) {
+        setPendingNoShowReport(false);
+        setNoShowModalOpen(true);
+      }
+    } else {
+      setPendingNoShowReport(false);
     }
   };
 
   const handleLogout = () => {
     api.logoutSession().catch(() => {});
     setSession(null);
+    setNoShowModalOpen(false);
+    setPendingNoShowReport(false);
+    setAdminPendingNoShows(0);
     if (activeTab === 'admin') {
       setActiveTab('schedule');
     }
@@ -285,10 +329,12 @@ export default function App() {
         onSelectTab={handleSelectTab}
         session={session}
         onOpenResidentLogin={() => {
+          setPendingNoShowReport(false);
           loadAuthStatus();
           setAuthModalOpen(true);
         }}
         onLogout={handleLogout}
+        adminPendingNoShows={adminPendingNoShows}
       />
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 pt-4 sm:pt-7 pb-24 md:pb-8">
@@ -332,9 +378,11 @@ export default function App() {
             onSelectDate={handleSelectDate}
             session={session}
             onOpenResidentLogin={() => {
+              setPendingNoShowReport(false);
               loadAuthStatus();
               setAuthModalOpen(true);
             }}
+            onRequestNoShowReport={handleRequestNoShowReport}
             onSelectSlotToBook={(slot) => setBookingSlot(slot)}
             onSelectSlotToCancel={handleSlotToCancel}
           />
@@ -402,11 +450,36 @@ export default function App() {
 
       <AuthModal
         open={authModalOpen}
-        onClose={() => setAuthModalOpen(false)}
+        onClose={() => {
+          setAuthModalOpen(false);
+          setPendingNoShowReport(false);
+        }}
         authStatus={authStatus}
         onAuthenticated={handleAuthenticated}
-        onGoToAdmin={() => setActiveTab('admin')}
+        onGoToAdmin={() => {
+          setPendingNoShowReport(false);
+          setActiveTab('admin');
+        }}
+        purposeHint={
+          pendingNoShowReport
+            ? 'Kullanılmayan rezervasyon ihbarı göndermek için daire girişi yapmalısınız.'
+            : null
+        }
       />
+
+      {session?.role === 'resident' && session.apartmentNo && (
+        <NoShowReportModal
+          open={noShowModalOpen}
+          apartmentNo={session.apartmentNo}
+          token={session.token}
+          todayStr={schedule?.todayStr}
+          onClose={() => setNoShowModalOpen(false)}
+          onReported={(message) => {
+            setToast({ message, tone: 'success' });
+            setPortalRefreshTick((n) => n + 1);
+          }}
+        />
+      )}
 
       {session?.role === 'resident' && session.apartmentNo && (
         <BookingModal
