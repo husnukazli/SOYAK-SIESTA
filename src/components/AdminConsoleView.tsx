@@ -178,6 +178,7 @@ export function AdminConsoleView({
   const [backupMenuOpen, setBackupMenuOpen] = useState(false);
   const [confirmCancelResId, setConfirmCancelResId] = useState<number | null>(null);
   const [exportingPdf, setExportingPdf] = useState(false);
+  const [downloadingGuidePdf, setDownloadingGuidePdf] = useState(false);
   const [exportingJson, setExportingJson] = useState(false);
   const [restoringJson, setRestoringJson] = useState(false);
   const [pendingRestore, setPendingRestore] = useState<{
@@ -824,6 +825,36 @@ export function AdminConsoleView({
     }
   };
 
+  const handleDownloadGuidePdf = async () => {
+    setActionError(null);
+    setActionSuccess(null);
+    setDownloadingGuidePdf(true);
+    try {
+      const res = await fetch('/Soyak-Siesta-Tenis-Kortu-Rehberi.pdf', { cache: 'no-store' });
+      if (!res.ok) {
+        throw new Error('Rehber PDF dosyası sunucudan alınamadı.');
+      }
+      const contentType = res.headers.get('content-type') || '';
+      if (!contentType.includes('pdf')) {
+        throw new Error('Rehber PDF dosyası beklenmeyen bir biçimde döndü.');
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'Soyak-Siesta-Tenis-Kortu-Rehberi.pdf';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setActionSuccess('Daire Sakinleri Kullanım Rehberi (PDF) indirildi.');
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Rehber PDF indirilemedi.');
+    } finally {
+      setDownloadingGuidePdf(false);
+    }
+  };
+
   const handleSelectRestoreFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -939,13 +970,24 @@ export function AdminConsoleView({
   return (
     <div className="space-y-5 sm:space-y-6">
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div>
-          <h1 className="font-display text-xl sm:text-2xl font-bold text-slate-900">
-            Soyak Siesta Yönetim Paneli
-          </h1>
-          <p className="text-xs text-slate-500 mt-1">
-            Şifre talep eden daireleri elle ekleyin, rezervasyon ve iptalleri filtreleyin, kullanım istatistiklerini izleyin.
-          </p>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h1 className="font-display text-xl sm:text-2xl font-bold text-slate-900">
+              Soyak Siesta Yönetim Paneli
+            </h1>
+            <p className="text-xs text-slate-500 mt-1">
+              Şifre talep eden daireleri elle ekleyin, rezervasyon ve iptalleri filtreleyin, kullanım istatistiklerini izleyin.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={handleDownloadGuidePdf}
+            disabled={downloadingGuidePdf}
+            className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-emerald-900 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 disabled:opacity-50 rounded-xl whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Download className="w-4 h-4" aria-hidden="true" />
+            <span>{downloadingGuidePdf ? 'İndiriliyor...' : 'Kullanım Rehberi (PDF)'}</span>
+          </button>
         </div>
 
         {/* Android Boxy Sub-Tab Switcher */}
@@ -2783,6 +2825,16 @@ export function AdminConsoleView({
               >
                 <FileText className="w-4 h-4" aria-hidden="true" />
                 <span>{exportingPdf ? 'Hazırlanıyor...' : 'Arşivi PDF İndir'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleDownloadGuidePdf}
+                disabled={downloadingGuidePdf}
+                className="min-h-[42px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-emerald-900 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 disabled:opacity-50 rounded-xl whitespace-nowrap cursor-pointer"
+              >
+                <Download className="w-4 h-4" aria-hidden="true" />
+                <span>{downloadingGuidePdf ? 'İndiriliyor...' : 'Kullanım Rehberi PDF İndir'}</span>
               </button>
 
               <button
