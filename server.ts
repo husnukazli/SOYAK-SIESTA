@@ -200,13 +200,69 @@ function isEmailNotificationsConfigured(): boolean {
   );
 }
 
-async function sendAdminNoShowEmail(report: NoShowReportItem): Promise<boolean> {
+interface EmailAttachment {
+  filename: string;
+  content: string; // base64
+}
+
+async function sendAdminEmail(params: {
+  subject: string;
+  textBody: string;
+  htmlBody: string;
+  attachments?: EmailAttachment[];
+}): Promise<{ ok: boolean; error?: string }> {
   const apiKey = process.env.RESEND_API_KEY?.trim();
   const toEmail = process.env.ADMIN_NOTIFICATION_EMAIL?.trim();
-  if (!apiKey || !toEmail) return false;
+  if (!apiKey || !toEmail) {
+    return {
+      ok: false,
+      error: 'RESEND_API_KEY veya ADMIN_NOTIFICATION_EMAIL ortam değişkeni tanımlı değil.',
+    };
+  }
 
   const fromEmail =
     process.env.MAIL_FROM?.trim() || 'Soyak Siesta Tenis <onboarding@resend.dev>';
+
+  try {
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: fromEmail,
+        to: [toEmail],
+        subject: params.subject,
+        text: params.textBody,
+        html: params.htmlBody,
+        ...(params.attachments && params.attachments.length > 0
+          ? { attachments: params.attachments }
+          : {}),
+      }),
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) {
+      const errBody = await res.text().catch(() => '');
+      console.warn(`Admin email failed (${res.status}):`, errBody.slice(0, 300));
+      let detail = `Resend HTTP ${res.status}`;
+      try {
+        const parsed = JSON.parse(errBody) as { message?: string };
+        if (parsed?.message) detail = parsed.message;
+      } catch {
+        if (errBody) detail = errBody.slice(0, 180);
+      }
+      return { ok: false, error: detail };
+    }
+    return { ok: true };
+  } catch (err) {
+    const msg = (err as Error)?.message || 'E-posta gönderim hatası';
+    console.warn('Admin email error:', msg);
+    return { ok: false, error: msg };
+  }
+}
+
+async function sendAdminNoShowEmail(report: NoShowReportItem): Promise<boolean> {
   const hourRange = `${pad2(report.hour)}:00 - ${pad2(report.hour + 1)}:00`;
   const subject = `[Soyak Siesta Tenis] Kullanılmayan Rezervasyon İhbarı · Daire ${report.reportedApartmentNo}`;
   const noteText = report.note || 'Ek açıklama girilmedi.';
@@ -232,32 +288,161 @@ async function sendAdminNoShowEmail(report: NoShowReportItem): Promise<boolean> 
     </div>
   `;
 
-  try {
-    const res = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        from: fromEmail,
-        to: [toEmail],
-        subject,
-        text: textBody,
-        html: htmlBody,
-      }),
-      signal: AbortSignal.timeout(5000),
-    });
-    if (!res.ok) {
-      const errBody = await res.text().catch(() => '');
-      console.warn(`Admin email notification failed (${res.status}):`, errBody.slice(0, 200));
-      return false;
-    }
-    return true;
-  } catch (err) {
-    console.warn('Admin email notification error:', (err as Error)?.message);
-    return false;
-  }
+  const result = await sendAdminEmail({ subject, textBody, htmlBody });
+  return result.ok;
+}
+
+async function sendAdminReservationCreatedEmail(
+  reservation: ReservationItem,
+  primeOverrideUsed: boolean
+): Promise<void> {
+  if (!isEmailNotificationsConfigured()) return;
+  const hourRange = `${pad2(reservation.hour)}:00 - ${pad2(reservation.hour + 1)}:00`;
+  const playLabel =
+    reservation.playType === 'solo_training' ? 'Bireysel Antrenman' : 'Eşli / Grup Maçı';
+  const subject = `[Soyak Siesta Tenis] Yeni Rezervasyon · Daire ${reservation.apartmentNo} (${reservation.dateStr} ${pad2(reservation.hour)}:00)`;
+  const textBody = [
+    'Soyak Siesta Tenis Kortu - Yeni Rezervasyon Bildirimi',
+    `Daire: Daire ${reservation.apartmentNo}`,
+    `Tarih: ${reservation.dateStr}`,
+    `Saat: ${hourRange}`,
+    `Kullanım Türü: ${playLabel}`,
+    ...(primeOverrideUsed ? ['Not: 15:00 sonrası boş kalan yoğun saat dilimi kullanıldı.'] : []),
+  ].join('\n');
+
+  const htmlBody = `
+    <div style="font-family: Arial, sans-serif; color: #0f172a; line-height: 1.5;">
+      <h2 style="margin-bottom: 8px; color: #065f46;">Yeni Kort Rezervasyonu</h2>
+      <p style="margin: 4px 0;"><strong>Daire:</strong> Daire ${escapeHtml(reservation.apartmentNo)}</p>
+      <p style="margin: 4px 0;"><strong>Tarih:</strong> ${escapeHtml(reservation.dateStr)}</p>
+      <p style="margin: 4px 0;"><strong>Saat Dilimi:</strong> ${escapeHtml(hourRange)}</p>
+      <p style="margin: 4px 0;"><strong>Kullanım Türü:</strong> ${escapeHtml(playLabel)}</p>
+      ${
+        primeOverrideUsed
+          ? '<p style="margin: 6px 0; color: #0369a1;"><strong>Not:</strong> 15:00 sonrası boş kalan yoğun saat dilimi kullanıldı.</p>'
+          : ''
+      }
+    </div>
+  `;
+
+  await sendAdminEmail({ subject, textBody, htmlBody });
+}
+
+async function sendAdminReservationCancelledEmail(params: {
+  apartmentNo: string;
+  dateStr: string;
+  hour: number;
+  lateCancel: boolean;
+  penaltyAction: 'warning' | 'ban_7d' | null;
+  banUntilMs: number | null;
+  message: string;
+}): Promise<void> {
+  if (!isEmailNotificationsConfigured()) return;
+  const hourRange = `${pad2(params.hour)}:00 - ${pad2(params.hour + 1)}:00`;
+  const banLabel = params.banUntilMs ? getIstanbulClock(params.banUntilMs).label : null;
+
+  const subject = params.lateCancel
+    ? `[Soyak Siesta Tenis] GEÇ İPTAL (${params.penaltyAction === 'ban_7d' ? '1 Hafta Kısıtlama' : 'Uyarı'}) · Daire ${params.apartmentNo}`
+    : `[Soyak Siesta Tenis] Rezervasyon İptali · Daire ${params.apartmentNo} (${params.dateStr} ${pad2(params.hour)}:00)`;
+
+  const statusText = params.lateCancel
+    ? params.penaltyAction === 'ban_7d'
+      ? 'Geç İptal — 1 Hafta Rezervasyon Kısıtlaması Uygulandı'
+      : 'Geç İptal — 15 Günlük Pencere İlk Uyarı Verildi'
+    : 'Cezasız İptal';
+
+  const textBody = [
+    `Soyak Siesta Tenis Kortu - ${params.lateCancel ? 'Geç İptal Bildirimi' : 'Rezervasyon İptali'}`,
+    `Daire: Daire ${params.apartmentNo}`,
+    `Tarih: ${params.dateStr}`,
+    `Saat: ${hourRange}`,
+    `Durum: ${statusText}`,
+    ...(banLabel ? [`Kısıtlama Bitiş: ${banLabel}`] : []),
+    `Detay: ${params.message}`,
+  ].join('\n');
+
+  const headingColor = params.lateCancel ? '#b91c1c' : '#334155';
+  const htmlBody = `
+    <div style="font-family: Arial, sans-serif; color: #0f172a; line-height: 1.5;">
+      <h2 style="margin-bottom: 8px; color: ${headingColor};">${
+        params.lateCancel ? 'Geç İptal Bildirimi' : 'Rezervasyon İptali (Cezasız)'
+      }</h2>
+      <p style="margin: 4px 0;"><strong>Daire:</strong> Daire ${escapeHtml(params.apartmentNo)}</p>
+      <p style="margin: 4px 0;"><strong>Tarih:</strong> ${escapeHtml(params.dateStr)}</p>
+      <p style="margin: 4px 0;"><strong>Saat Dilimi:</strong> ${escapeHtml(hourRange)}</p>
+      <p style="margin: 4px 0;"><strong>Durum:</strong> ${escapeHtml(statusText)}</p>
+      ${
+        banLabel
+          ? `<p style="margin: 4px 0; color: #b91c1c;"><strong>Kısıtlama Bitiş:</strong> ${escapeHtml(banLabel)}</p>`
+          : ''
+      }
+      <p style="margin: 4px 0;"><strong>Detay:</strong> ${escapeHtml(params.message)}</p>
+    </div>
+  `;
+
+  await sendAdminEmail({ subject, textBody, htmlBody });
+}
+
+async function sendAdminBackupEmail(
+  backup: SystemBackupPayload,
+  dateStr: string,
+  triggerLabel: string
+): Promise<{ ok: boolean; error?: string }> {
+  const fileName = `soyak-siesta-yedek-${dateStr}.json`;
+  const jsonContent = JSON.stringify(backup, null, 2);
+  const base64Content = Buffer.from(jsonContent, 'utf8').toString('base64');
+
+  const aptCount = backup.data.apartments.length;
+  const resCount = backup.data.reservations.length;
+  const penCount = backup.data.penalties.length;
+  const postCount = backup.data.partnerPosts.length;
+  const closureCount = backup.data.courtClosures?.length ?? 0;
+  const noShowCount = backup.data.noShowReports?.length ?? 0;
+
+  const subject = `[Soyak Siesta Tenis] Sistem Yedeği (JSON) · ${dateStr}`;
+  const textBody = [
+    `Soyak Siesta Tenis Kortu - ${triggerLabel}`,
+    `Tarih / Saat: ${backup.exportedAtLabel}`,
+    `Veritabanı: ${backup.sourceDatabase === 'postgres' ? 'PostgreSQL (Kalıcı)' : 'SQLite'}`,
+    '',
+    `Kayıtlı Daire: ${aptCount}`,
+    `Rezervasyon: ${resCount}`,
+    `İhlal / Ceza: ${penCount}`,
+    `Oyun Arkadaşı İlanı: ${postCount}`,
+    `Kort Kapatma: ${closureCount}`,
+    `İhbar: ${noShowCount}`,
+    '',
+    `Tam sistem yedeği (${fileName}) e-posta ekinde yer almaktadır.`,
+    'Gerektiğinde Yönetim Paneli -> Arşiv (PDF) ve Sistem Yedeği (JSON) -> JSON Yedekten Yükle adımından geri yükleyebilirsiniz.',
+  ].join('\n');
+
+  const htmlBody = `
+    <div style="font-family: Arial, sans-serif; color: #0f172a; line-height: 1.55;">
+      <h2 style="margin-bottom: 8px; color: #065f46;">Soyak Siesta Tenis · ${escapeHtml(triggerLabel)}</h2>
+      <p style="margin: 4px 0;"><strong>Oluşturulma:</strong> ${escapeHtml(backup.exportedAtLabel)}</p>
+      <p style="margin: 4px 0;"><strong>Veritabanı:</strong> ${
+        backup.sourceDatabase === 'postgres' ? 'PostgreSQL (Kalıcı)' : 'SQLite'
+      }</p>
+      <ul style="margin: 10px 0; padding-left: 18px;">
+        <li><strong>Kayıtlı Daire:</strong> ${aptCount}</li>
+        <li><strong>Rezervasyon:</strong> ${resCount}</li>
+        <li><strong>İhlal / Ceza:</strong> ${penCount}</li>
+        <li><strong>Oyun Arkadaşı İlanı:</strong> ${postCount}</li>
+        <li><strong>Kort Kapatma:</strong> ${closureCount}</li>
+        <li><strong>Kullanılmayan Rezervasyon İhbarı:</strong> ${noShowCount}</li>
+      </ul>
+      <p style="margin: 8px 0; font-size: 13px; color: #475569;">
+        Tam sistem yedeği ekteki <strong>${escapeHtml(fileName)}</strong> dosyasında yer almaktadır.
+      </p>
+    </div>
+  `;
+
+  return sendAdminEmail({
+    subject,
+    textBody,
+    htmlBody,
+    attachments: [{ filename: fileName, content: base64Content }],
+  });
 }
 
 async function startServer() {
@@ -324,6 +509,7 @@ async function startServer() {
 
   // Ultra-lightweight ping for uptime monitors (GET / HEAD)
   app.get('/api/ping', (_req, res) => {
+    void maybeTriggerDailyBackupCheck();
     res.status(200).json({ ok: true });
   });
 
@@ -562,6 +748,7 @@ async function startServer() {
   // Public + authenticated daily court schedule
   app.get('/api/schedule', async (req, res) => {
     try {
+      maybeTriggerDailyBackupCheck();
       const clock = getClockNow();
       const requestedDate =
         typeof req.query.date === 'string' && isValidDateStr(req.query.date)
@@ -840,6 +1027,8 @@ async function startServer() {
         reservationId: created.reservation.id,
       });
 
+      void sendAdminReservationCreatedEmail(created.reservation, created.primeOverrideUsed);
+
       res.status(201).json(created);
     } catch (err: unknown) {
       if (err && typeof err === 'object' && 'status' in err && 'message' in err) {
@@ -921,7 +1110,7 @@ async function startServer() {
         );
 
         const isRepeat = Number(priorLateCountRow?.cnt ?? 0) >= 1;
-        const action = isRepeat ? 'ban_7d' : 'warning';
+        const action: 'warning' | 'ban_7d' = isRepeat ? 'ban_7d' : 'warning';
         const note = isRepeat
           ? `15 günlük süreç içinde tekrarlanan geç iptal (${row.date_str} ${pad2(slotHour)}:00). 1 haftalık rezervasyon hakkı iptali uygulandı.`
           : `15 günlük süreç içinde ilk geç iptal (${row.date_str} ${pad2(slotHour)}:00). Uyarı verildi; tekrarı halinde 1 hafta rezervasyon hakkı iptal edilecektir.`;
@@ -974,6 +1163,18 @@ async function startServer() {
       }
       if (outcome.lateCancel) {
         broadcastEvent({ type: 'apartment:changed', apartmentNo });
+      }
+
+      if (outcome.cancelledReservation) {
+        void sendAdminReservationCancelledEmail({
+          apartmentNo,
+          dateStr: outcome.cancelledReservation.dateStr,
+          hour: outcome.cancelledReservation.hour,
+          lateCancel: outcome.lateCancel,
+          penaltyAction: outcome.penaltyAction,
+          banUntilMs: outcome.banUntilMs,
+          message: outcome.message,
+        });
       }
 
       res.json({
@@ -1046,86 +1247,218 @@ async function startServer() {
     }
   });
 
+  async function buildSystemBackupPayload(): Promise<SystemBackupPayload> {
+    const clock = getClockNow();
+    const [aptRows, resRows, penRows, postRows, replyRows, closureRows, noShowRows] =
+      await Promise.all([
+        db.queryAll<{
+          apartment_no: string;
+          resident_label: string;
+          password_hash: string | null;
+          password_encrypted: string | null;
+          ban_until_ms: number | string | null;
+          ban_reason: string | null;
+          created_at_ms: number | string;
+        }>(
+          'SELECT apartment_no, resident_label, password_hash, password_encrypted, ban_until_ms, ban_reason, created_at_ms FROM apartments'
+        ),
+        db.queryAll<RawReservationRow>('SELECT * FROM reservations ORDER BY id ASC'),
+        db.queryAll<RawPenaltyRow>('SELECT * FROM penalties ORDER BY id ASC'),
+        db.queryAll<RawPartnerPostRow>('SELECT * FROM partner_posts ORDER BY id ASC'),
+        db.queryAll<RawPartnerReplyRow>('SELECT * FROM partner_replies ORDER BY id ASC'),
+        db.queryAll<RawCourtClosureRow>('SELECT * FROM court_closures ORDER BY id ASC'),
+        db.queryAll<RawNoShowReportRow>('SELECT * FROM no_show_reports ORDER BY id ASC'),
+      ]);
+
+    const apartments: BackupApartmentRecord[] = aptRows
+      .sort((a, b) => sortApartmentNumbers(a.apartment_no, b.apartment_no))
+      .map((row) => {
+        const decrypted = decryptPasscodeForAdmin(row.password_encrypted);
+        return {
+          apartmentNo: row.apartment_no,
+          residentLabel: row.resident_label,
+          passcode: decrypted,
+          passwordHash: decrypted ? null : row.password_hash,
+          banUntilMs: row.ban_until_ms !== null ? Number(row.ban_until_ms) : null,
+          banReason: row.ban_reason,
+          createdAtMs: Number(row.created_at_ms),
+        };
+      });
+
+    const partnerPosts: BackupPartnerPostRecord[] = postRows.map((p) => ({
+      id: Number(p.id),
+      apartmentNo: p.apartment_no,
+      nickname: p.nickname,
+      skillLevel: Number(p.skill_level),
+      sessionFormat: p.session_format,
+      dateStr: p.date_str,
+      startHour: Number(p.start_hour),
+      endHour: Number(p.end_hour),
+      note: p.note,
+      status: p.status,
+      createdAtMs: Number(p.created_at_ms),
+    }));
+
+    const partnerReplies: BackupPartnerReplyRecord[] = replyRows.map((r) => ({
+      id: Number(r.id),
+      postId: Number(r.post_id),
+      apartmentNo: r.apartment_no,
+      nickname: r.nickname,
+      message: r.message,
+      createdAtMs: Number(r.created_at_ms),
+    }));
+
+    return {
+      version: 1,
+      app: 'soyaksiestatenis',
+      exportedAtMs: clock.nowMs,
+      exportedAtLabel: clock.label,
+      sourceDatabase: isPostgres ? 'postgres' : 'sqlite',
+      data: {
+        apartments,
+        reservations: resRows.map(mapReservationRow),
+        penalties: penRows.map(mapPenaltyRow),
+        partnerPosts,
+        partnerReplies,
+        courtClosures: closureRows.map(mapCourtClosureRow),
+        noShowReports: noShowRows.map(mapNoShowReportRow),
+      },
+    };
+  }
+
+  async function saveSettingValue(key: string, value: string): Promise<void> {
+    if (isPostgres) {
+      await db.execute(
+        'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value',
+        [key, value]
+      );
+    } else {
+      await db.execute('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)', [key, value]);
+    }
+  }
+
+  let dailyBackupCheckInFlight = false;
+  let lastVerifiedBackupDateStr: string | null = null;
+
+  async function runDailyBackupEmailIfDue(): Promise<void> {
+    if (!isEmailNotificationsConfigured() || dailyBackupCheckInFlight) return;
+    const clock = getClockNow();
+    if (lastVerifiedBackupDateStr === clock.dateStr) return;
+
+    dailyBackupCheckInFlight = true;
+    try {
+      const row = await db.queryOne<{ value: string }>(
+        "SELECT value FROM settings WHERE key = 'last_daily_backup_email_date'"
+      );
+      const lastSentDate = row?.value?.trim() || null;
+
+      if (lastSentDate === clock.dateStr) {
+        lastVerifiedBackupDateStr = clock.dateStr;
+        return;
+      }
+
+      // First run after enabling during daytime: anchor to today so first automatic send triggers at 00:00 TSİ
+      if (!lastSentDate && clock.hour > 0) {
+        await saveSettingValue('last_daily_backup_email_date', clock.dateStr);
+        lastVerifiedBackupDateStr = clock.dateStr;
+        return;
+      }
+
+      const backup = await buildSystemBackupPayload();
+      const result = await sendAdminBackupEmail(
+        backup,
+        clock.dateStr,
+        'Otomatik Gece Yarısı Sistem Yedeği (00:00 TSİ)'
+      );
+      if (result.ok) {
+        await saveSettingValue('last_daily_backup_email_date', clock.dateStr);
+        lastVerifiedBackupDateStr = clock.dateStr;
+        console.log(`Daily JSON backup email sent for ${clock.dateStr}.`);
+      } else {
+        console.warn(`Daily JSON backup email failed for ${clock.dateStr}:`, result.error);
+      }
+    } catch (err) {
+      console.warn('Daily backup email check error:', (err as Error)?.message);
+    } finally {
+      dailyBackupCheckInFlight = false;
+    }
+  }
+
+  function maybeTriggerDailyBackupCheck(): void {
+    if (!isEmailNotificationsConfigured()) return;
+    const clock = getClockNow();
+    if (lastVerifiedBackupDateStr === clock.dateStr) return;
+    void runDailyBackupEmailIfDue();
+  }
+
+  // Send a test notification email (Admin only)
+  app.post('/api/admin/test-email', requireAuth('admin'), async (_req, res) => {
+    try {
+      const clock = getClockNow();
+      const result = await sendAdminEmail({
+        subject: '[Soyak Siesta Tenis] Test E-postası · Bildirim Sistemi Aktif',
+        textBody: [
+          'Soyak Siesta Tenis Kortu - Test E-postası',
+          `Gönderim Zamanı: ${clock.label}`,
+          `Veritabanı: ${isPostgres ? 'PostgreSQL (Kalıcı)' : 'Yerel SQLite'}`,
+          '',
+          'Bu mesajı görüyorsanız Resend e-posta bildirimleri başarıyla çalışıyor demektir.',
+          'Aktif bildirimler: Yeni rezervasyonlar, iptaller, geç iptaller, kullanılmayan rezervasyon ihbarları ve her gece 00:00 (TSİ) tam JSON yedeği.',
+        ].join('\n'),
+        htmlBody: `
+          <div style="font-family: Arial, sans-serif; color: #0f172a; line-height: 1.55;">
+            <h2 style="margin-bottom: 8px; color: #065f46;">Soyak Siesta Tenis · Test E-postası</h2>
+            <p style="margin: 4px 0;"><strong>Gönderim Zamanı:</strong> ${escapeHtml(clock.label)}</p>
+            <p style="margin: 4px 0;"><strong>Veritabanı:</strong> ${
+              isPostgres ? 'PostgreSQL (Kalıcı)' : 'Yerel SQLite'
+            }</p>
+            <p style="margin: 10px 0;">
+              Bu mesajı aldıysanız Resend e-posta altyapısı başarıyla çalışıyor demektir.
+            </p>
+            <p style="margin: 4px 0; font-size: 13px; color: #475569;">
+              <strong>Aktif bildirimler:</strong> Yeni rezervasyon, iptal, geç iptal, kullanılmayan rezervasyon ihbarı ve her gece 00:00 (TSİ) tam JSON yedeği.
+            </p>
+          </div>
+        `,
+      });
+      if (!result.ok) {
+        res.status(400).json({ error: result.error || 'Test e-postası gönderilemedi.' });
+        return;
+      }
+      res.json({
+        ok: true,
+        message: 'Test e-postası başarıyla gönderildi. Gelen kutunuzu (ve gerekirse Spam klasörünü) kontrol edin.',
+      });
+    } catch (err) {
+      console.error('Admin test email error:', err);
+      res.status(500).json({ error: 'Test e-postası gönderilirken hata oluştu.' });
+    }
+  });
+
+  // Manually send full JSON backup email now (Admin only)
+  app.post('/api/admin/backup-email', requireAuth('admin'), async (_req, res) => {
+    try {
+      const clock = getClockNow();
+      const backup = await buildSystemBackupPayload();
+      const result = await sendAdminBackupEmail(backup, clock.dateStr, 'Manuel Sistem Yedeği');
+      if (!result.ok) {
+        res.status(400).json({ error: result.error || 'Yedek e-postası gönderilemedi.' });
+        return;
+      }
+      res.json({
+        ok: true,
+        message: `Tam JSON yedeği (${backup.data.apartments.length} daire, ${backup.data.reservations.length} rezervasyon) e-posta olarak gönderildi.`,
+      });
+    } catch (err) {
+      console.error('Admin backup email error:', err);
+      res.status(500).json({ error: 'Yedek e-postası gönderilirken hata oluştu.' });
+    }
+  });
+
   // Full system JSON backup export (Admin only — excludes admin_passcode_hash & cipher secrets)
   app.get('/api/admin/backup', requireAuth('admin'), async (_req, res) => {
     try {
-      const clock = getClockNow();
-      const [aptRows, resRows, penRows, postRows, replyRows, closureRows, noShowRows] =
-        await Promise.all([
-          db.queryAll<{
-            apartment_no: string;
-            resident_label: string;
-            password_hash: string | null;
-            password_encrypted: string | null;
-            ban_until_ms: number | string | null;
-            ban_reason: string | null;
-            created_at_ms: number | string;
-          }>(
-            'SELECT apartment_no, resident_label, password_hash, password_encrypted, ban_until_ms, ban_reason, created_at_ms FROM apartments'
-          ),
-          db.queryAll<RawReservationRow>('SELECT * FROM reservations ORDER BY id ASC'),
-          db.queryAll<RawPenaltyRow>('SELECT * FROM penalties ORDER BY id ASC'),
-          db.queryAll<RawPartnerPostRow>('SELECT * FROM partner_posts ORDER BY id ASC'),
-          db.queryAll<RawPartnerReplyRow>('SELECT * FROM partner_replies ORDER BY id ASC'),
-          db.queryAll<RawCourtClosureRow>('SELECT * FROM court_closures ORDER BY id ASC'),
-          db.queryAll<RawNoShowReportRow>('SELECT * FROM no_show_reports ORDER BY id ASC'),
-        ]);
-
-      const apartments: BackupApartmentRecord[] = aptRows
-        .sort((a, b) => sortApartmentNumbers(a.apartment_no, b.apartment_no))
-        .map((row) => {
-          const decrypted = decryptPasscodeForAdmin(row.password_encrypted);
-          return {
-            apartmentNo: row.apartment_no,
-            residentLabel: row.resident_label,
-            passcode: decrypted,
-            passwordHash: decrypted ? null : row.password_hash,
-            banUntilMs: row.ban_until_ms !== null ? Number(row.ban_until_ms) : null,
-            banReason: row.ban_reason,
-            createdAtMs: Number(row.created_at_ms),
-          };
-        });
-
-      const partnerPosts: BackupPartnerPostRecord[] = postRows.map((p) => ({
-        id: Number(p.id),
-        apartmentNo: p.apartment_no,
-        nickname: p.nickname,
-        skillLevel: Number(p.skill_level),
-        sessionFormat: p.session_format,
-        dateStr: p.date_str,
-        startHour: Number(p.start_hour),
-        endHour: Number(p.end_hour),
-        note: p.note,
-        status: p.status,
-        createdAtMs: Number(p.created_at_ms),
-      }));
-
-      const partnerReplies: BackupPartnerReplyRecord[] = replyRows.map((r) => ({
-        id: Number(r.id),
-        postId: Number(r.post_id),
-        apartmentNo: r.apartment_no,
-        nickname: r.nickname,
-        message: r.message,
-        createdAtMs: Number(r.created_at_ms),
-      }));
-
-      const backup: SystemBackupPayload = {
-        version: 1,
-        app: 'soyaksiestatenis',
-        exportedAtMs: clock.nowMs,
-        exportedAtLabel: clock.label,
-        sourceDatabase: isPostgres ? 'postgres' : 'sqlite',
-        data: {
-          apartments,
-          reservations: resRows.map(mapReservationRow),
-          penalties: penRows.map(mapPenaltyRow),
-          partnerPosts,
-          partnerReplies,
-          courtClosures: closureRows.map(mapCourtClosureRow),
-          noShowReports: noShowRows.map(mapNoShowReportRow),
-        },
-      };
-
+      const backup = await buildSystemBackupPayload();
       res.json(backup);
     } catch (err) {
       console.error('Admin backup export error:', err);
@@ -2867,6 +3200,13 @@ async function startServer() {
   const port = Number(process.env.PORT) || 3000;
   httpServer.listen(port, '0.0.0.0', () => {
     console.log(`Tennis court reservation server listening on http://0.0.0.0:${port}`);
+
+    // Run nightly 00:00 TSİ JSON backup email check on startup & every 5 minutes
+    void runDailyBackupEmailIfDue();
+    const dailyBackupTimer = setInterval(() => {
+      void runDailyBackupEmailIfDue();
+    }, 5 * 60 * 1000);
+    dailyBackupTimer.unref?.();
 
     if (isProd && process.env.DISABLE_KEEP_ALIVE !== 'true') {
       const externalBase = (process.env.KEEP_ALIVE_URL || process.env.RENDER_EXTERNAL_URL || '')

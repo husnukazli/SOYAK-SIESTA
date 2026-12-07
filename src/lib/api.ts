@@ -170,6 +170,20 @@ export const api = {
   getAdminBackup: (token: string) =>
     apiFetch<SystemBackupPayload>('/api/admin/backup', {}, token),
 
+  adminSendTestEmail: (token: string) =>
+    apiFetch<{ ok: boolean; message: string }>(
+      '/api/admin/test-email',
+      { method: 'POST' },
+      token
+    ),
+
+  adminSendBackupEmail: (token: string) =>
+    apiFetch<{ ok: boolean; message: string }>(
+      '/api/admin/backup-email',
+      { method: 'POST' },
+      token
+    ),
+
   restoreAdminBackup: (token: string, backup: SystemBackupPayload) =>
     apiFetch<{
       ok: boolean;

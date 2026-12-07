@@ -185,6 +185,8 @@ export function AdminConsoleView({
   const [exportingPdf, setExportingPdf] = useState(false);
   const [downloadingGuidePdf, setDownloadingGuidePdf] = useState(false);
   const [exportingJson, setExportingJson] = useState(false);
+  const [sendingTestEmail, setSendingTestEmail] = useState(false);
+  const [sendingBackupEmail, setSendingBackupEmail] = useState(false);
   const [restoringJson, setRestoringJson] = useState(false);
   const [pendingRestore, setPendingRestore] = useState<{
     fileName: string;
@@ -863,6 +865,34 @@ export function AdminConsoleView({
       setActionError(err instanceof Error ? err.message : 'Rehber PDF indirilemedi.');
     } finally {
       setDownloadingGuidePdf(false);
+    }
+  };
+
+  const handleSendTestEmail = async () => {
+    setActionError(null);
+    setActionSuccess(null);
+    setSendingTestEmail(true);
+    try {
+      const res = await api.adminSendTestEmail(session.token);
+      setActionSuccess(res.message);
+    } catch (err) {
+      setActionError(err instanceof ApiError ? err.message : 'Test e-postası gönderilemedi.');
+    } finally {
+      setSendingTestEmail(false);
+    }
+  };
+
+  const handleSendBackupEmail = async () => {
+    setActionError(null);
+    setActionSuccess(null);
+    setSendingBackupEmail(true);
+    try {
+      const res = await api.adminSendBackupEmail(session.token);
+      setActionSuccess(res.message);
+    } catch (err) {
+      setActionError(err instanceof ApiError ? err.message : 'Yedek e-postası gönderilemedi.');
+    } finally {
+      setSendingBackupEmail(false);
     }
   };
 
@@ -2156,32 +2186,43 @@ export function AdminConsoleView({
             </div>
           </div>
 
-          {/* Email notification infrastructure status banner */}
+          {/* Email notification infrastructure status banner + Test Email button */}
           <div
-            className={`p-3.5 sm:px-5 rounded-2xl border flex items-start gap-3 text-xs ${
+            className={`p-3.5 sm:px-5 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs ${
               overview?.emailNotificationsConfigured
                 ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
                 : 'bg-slate-50 border-slate-200 text-slate-700'
             }`}
           >
-            <Mail
-              className={`w-4 h-4 mt-0.5 shrink-0 ${
-                overview?.emailNotificationsConfigured ? 'text-emerald-700' : 'text-slate-500'
-              }`}
-              aria-hidden="true"
-            />
-            <div className="space-y-0.5 leading-relaxed">
-              <p className="font-semibold">
-                {overview?.emailNotificationsConfigured
-                  ? 'Yönetici E-posta Bildirimi Aktif'
-                  : 'Otomatik E-posta Gönderimi Şu An Bağlı Değil (Panel Bildirimi Aktif)'}
-              </p>
-              <p className="text-[11px]">
-                {overview?.emailNotificationsConfigured
-                  ? 'Yeni ihbar oluşturulduğunda tanımlı yönetici e-posta adresine otomatik bilgi e-postası gönderilir.'
-                  : 'Uygulamada Resend e-posta altyapısı hazırdır; yeni ihbarlarda yöneticiye otomatik mail gitmesi için Render Environment ayarlarına RESEND_API_KEY ve ADMIN_NOTIFICATION_EMAIL değerlerini eklemek yeterlidir.'}
-              </p>
+            <div className="flex items-start gap-3">
+              <Mail
+                className={`w-4 h-4 mt-0.5 shrink-0 ${
+                  overview?.emailNotificationsConfigured ? 'text-emerald-700' : 'text-slate-500'
+                }`}
+                aria-hidden="true"
+              />
+              <div className="space-y-0.5 leading-relaxed">
+                <p className="font-semibold">
+                  {overview?.emailNotificationsConfigured
+                    ? 'Yönetici E-posta Bildirimi Aktif'
+                    : 'Otomatik E-posta Gönderimi Şu An Bağlı Değil (Panel Bildirimi Aktif)'}
+                </p>
+                <p className="text-[11px]">
+                  {overview?.emailNotificationsConfigured
+                    ? 'Yeni rezervasyon, iptal, geç iptal, kullanılmayan rezervasyon ihbarı ve her gece 00:00 (TSİ) tam JSON yedeği tanımlı yönetici e-posta adresine gönderilir.'
+                    : 'Yeni rezervasyon, iptal, geç iptal, ihbar ve gece 00:00 JSON yedeği için Render Environment ayarlarına RESEND_API_KEY ve ADMIN_NOTIFICATION_EMAIL değerlerini ekleyin.'}
+                </p>
+              </div>
             </div>
+            <button
+              type="button"
+              onClick={handleSendTestEmail}
+              disabled={sendingTestEmail}
+              className="min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 disabled:opacity-50 rounded-xl whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Mail className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{sendingTestEmail ? 'Gönderiliyor...' : 'Test Maili Gönder'}</span>
+            </button>
           </div>
 
           <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
@@ -2872,6 +2913,26 @@ export function AdminConsoleView({
               >
                 <Download className="w-4 h-4" aria-hidden="true" />
                 <span>{exportingJson ? 'İndiriliyor...' : 'Yedek JSON İndir'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleSendBackupEmail}
+                disabled={sendingBackupEmail}
+                className="min-h-[42px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-slate-800 bg-white hover:bg-slate-100 border border-slate-300 disabled:opacity-50 rounded-xl whitespace-nowrap cursor-pointer"
+              >
+                <Mail className="w-4 h-4" aria-hidden="true" />
+                <span>{sendingBackupEmail ? 'Gönderiliyor...' : 'Yedek JSON’u Maile Gönder'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleSendTestEmail}
+                disabled={sendingTestEmail}
+                className="min-h-[42px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-slate-800 bg-white hover:bg-slate-100 border border-slate-300 disabled:opacity-50 rounded-xl whitespace-nowrap cursor-pointer"
+              >
+                <Mail className="w-4 h-4" aria-hidden="true" />
+                <span>{sendingTestEmail ? 'Gönderiliyor...' : 'Test Maili Gönder'}</span>
               </button>
 
               <input
