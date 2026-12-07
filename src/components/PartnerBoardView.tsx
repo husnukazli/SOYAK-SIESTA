@@ -21,6 +21,7 @@ import {
   getTodayIstanbulDateStr,
   pad2,
 } from '../lib/api';
+import { COURT_CLOSE_HOUR, getCourtOpenHourForDate } from '../shared/courtHours';
 import type {
   AuthSession,
   PartnerBoardResponse,
@@ -117,10 +118,23 @@ export function PartnerBoardView({
     };
   });
 
+  const partnerOpenHour = getCourtOpenHourForDate(dateStr);
+
+  const handlePartnerDateChange = (nextDate: string) => {
+    setDateStr(nextDate);
+    const minHour = getCourtOpenHourForDate(nextDate);
+    if (startHour < minHour) {
+      setStartHour(minHour);
+      if (endHour <= minHour) {
+        setEndHour(Math.min(COURT_CLOSE_HOUR, minHour + 1));
+      }
+    }
+  };
+
   const handleStartHourChange = (nextStart: number) => {
     setStartHour(nextStart);
     if (endHour <= nextStart) {
-      setEndHour(Math.min(23, nextStart + 1));
+      setEndHour(Math.min(COURT_CLOSE_HOUR, nextStart + 1));
     }
   };
 
@@ -689,7 +703,7 @@ export function PartnerBoardView({
                   <select
                     id="partner-date"
                     value={dateStr}
-                    onChange={(e) => setDateStr(e.target.value)}
+                    onChange={(e) => handlePartnerDateChange(e.target.value)}
                     className="w-full h-11 px-3 bg-white border border-slate-300 rounded-xl text-xs font-medium"
                   >
                     {dateOptions.map((d) => (
@@ -710,7 +724,10 @@ export function PartnerBoardView({
                     onChange={(e) => handleStartHourChange(Number(e.target.value))}
                     className="w-full h-11 px-3 bg-white border border-slate-300 rounded-xl text-xs font-mono font-semibold"
                   >
-                    {Array.from({ length: 16 }, (_, i) => 7 + i).map((h) => (
+                    {Array.from(
+                      { length: COURT_CLOSE_HOUR - partnerOpenHour },
+                      (_, i) => partnerOpenHour + i
+                    ).map((h) => (
                       <option key={h} value={h}>
                         {pad2(h)}:00
                       </option>
@@ -728,7 +745,10 @@ export function PartnerBoardView({
                     onChange={(e) => setEndHour(Number(e.target.value))}
                     className="w-full h-11 px-3 bg-white border border-slate-300 rounded-xl text-xs font-mono font-semibold"
                   >
-                    {Array.from({ length: 23 - startHour }, (_, i) => startHour + 1 + i).map((h) => (
+                    {Array.from(
+                      { length: COURT_CLOSE_HOUR - startHour },
+                      (_, i) => startHour + 1 + i
+                    ).map((h) => (
                       <option key={h} value={h}>
                         {pad2(h)}:00
                       </option>

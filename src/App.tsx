@@ -437,7 +437,7 @@ export default function App() {
 
       <footer className="hidden md:block border-t border-slate-200 bg-white">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500">
-          <span>Soyak Siesta Tenis Kortu · Kullanım Saatleri 07:00 - 23:00</span>
+          <span>Soyak Siesta Tenis Kortu · Hafta içi 08:00 - 23:00 · Hafta sonu 10:00 - 23:00</span>
           <button
             type="button"
             onClick={() => handleSelectTab('rules')}

@@ -9,10 +9,11 @@ interface RuleItem {
 const GENERAL_RULES: RuleItem[] = [
   {
     number: '01',
-    title: 'Uygulama ve Daire Şifresi',
+    title: 'Kullanım Saatleri ve Giriş',
     content: (
       <>
-        Tüm kort rezervasyonları ve iptal işlemleri, site yönetimi tarafından daireye tahsis edilen şifre ile bu uygulama üzerinden çevrim içi yapılır.
+        Tenis kortu <strong className="font-semibold tabular-nums text-slate-900">hafta içi 08:00 - 23:00</strong>,{' '}
+        <strong className="font-semibold tabular-nums text-slate-900">hafta sonu 10:00 - 23:00</strong> saatleri arasında açıktır. Tüm rezervasyon ve iptal işlemleri, site yönetimi tarafından daireye tahsis edilen şifre ile bu uygulama üzerinden çevrim içi yapılır.
       </>
     ),
   },

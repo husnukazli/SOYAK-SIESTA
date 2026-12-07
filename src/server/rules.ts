@@ -1,9 +1,25 @@
 import type { ClosureReasonType, PlayType, SlotEligibility } from '../shared/types.ts';
 import { FREE_CANCEL_HOURS, LATE_BOOKING_FREE_CANCEL_HOURS } from '../shared/cancelPolicy.ts';
+import {
+  COURT_CLOSE_HOUR,
+  getCourtHoursLabelForDate,
+  getCourtOpenHourForDate,
+  isWeekendDateStr,
+  WEEKDAY_OPEN_HOUR,
+  WEEKEND_OPEN_HOUR,
+} from '../shared/courtHours.ts';
 
-export { FREE_CANCEL_HOURS, LATE_BOOKING_FREE_CANCEL_HOURS };
-export const COURT_OPEN_HOUR = 7;
-export const COURT_CLOSE_HOUR = 23; // last slot starts at 22:00 and ends at 23:00
+export {
+  COURT_CLOSE_HOUR,
+  FREE_CANCEL_HOURS,
+  getCourtHoursLabelForDate,
+  getCourtOpenHourForDate,
+  isWeekendDateStr,
+  LATE_BOOKING_FREE_CANCEL_HOURS,
+  WEEKDAY_OPEN_HOUR,
+  WEEKEND_OPEN_HOUR,
+};
+export const COURT_OPEN_HOUR = WEEKDAY_OPEN_HOUR;
 export const PRIME_HOURS = new Set([18, 19, 20]);
 export const PRIME_OVERRIDE_HOUR = 15;
 export const MAX_BOOKING_DAYS_AHEAD = 6;

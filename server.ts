@@ -42,8 +42,9 @@ import {
 } from './src/server/db.ts';
 import {
   COURT_CLOSE_HOUR,
-  COURT_OPEN_HOUR,
   evaluateSlotEligibility,
+  getCourtHoursLabelForDate,
+  getCourtOpenHourForDate,
   getIstanbulClock,
   getSlotBoundsMs,
   isPrimeHour,
@@ -618,10 +619,12 @@ async function startServer() {
                 [clock.dateStr, clock.hour]
               )
               .then((r) => (r ? mapCourtClosureRow(r) : null));
-      const isOperational = clock.hour >= COURT_OPEN_HOUR && clock.hour < COURT_CLOSE_HOUR;
+      const todayOpenHour = getCourtOpenHourForDate(clock.dateStr);
+      const isOperational = clock.hour >= todayOpenHour && clock.hour < COURT_CLOSE_HOUR;
 
+      const selectedOpenHour = getCourtOpenHourForDate(dateStr);
       const slots: ScheduleSlot[] = [];
-      for (let h = COURT_OPEN_HOUR; h < COURT_CLOSE_HOUR; h++) {
+      for (let h = selectedOpenHour; h < COURT_CLOSE_HOUR; h++) {
         const { startMs, endMs } = getSlotBoundsMs(dateStr, h);
         const resItem = byHour.get(h) || null;
         const slotClosure = closureByHour.get(h) || null;
@@ -679,7 +682,7 @@ async function startServer() {
           currentHour: clock.hour,
           currentHourLabel: isOperational
             ? `${pad2(clock.hour)}:00 - ${pad2(clock.hour + 1)}:00`
-            : 'Kort Kapalı (07:00 - 23:00)',
+            : `Kort Kapalı (${getCourtHoursLabelForDate(clock.dateStr)})`,
           isOperational,
           reservedBy: currentSlotRow ? currentSlotRow.apartment_no : null,
           playType: currentSlotRow ? currentSlotRow.play_type : null,
@@ -750,8 +753,11 @@ async function startServer() {
       res.status(400).json({ error: 'Geçersiz tarih formatı.' });
       return;
     }
-    if (!Number.isInteger(hour) || hour < COURT_OPEN_HOUR || hour >= COURT_CLOSE_HOUR) {
-      res.status(400).json({ error: 'Geçersiz saat seçimi (07:00 - 23:00).' });
+    const openHour = getCourtOpenHourForDate(dateStr);
+    if (!Number.isInteger(hour) || hour < openHour || hour >= COURT_CLOSE_HOUR) {
+      res.status(400).json({
+        error: `Geçersiz saat seçimi (${getCourtHoursLabelForDate(dateStr)}).`,
+      });
       return;
     }
     if (!residentConfirmed) {
@@ -1218,7 +1224,7 @@ async function startServer() {
           !aptSet.has(apartmentNo) ||
           !isValidDateStr(dateStr) ||
           !Number.isInteger(hour) ||
-          hour < COURT_OPEN_HOUR ||
+          hour < 7 ||
           hour >= COURT_CLOSE_HOUR ||
           (r.playType !== 'match' && r.playType !== 'solo_training') ||
           (r.status !== 'active' && r.status !== 'cancelled_ontime' && r.status !== 'cancelled_late')
@@ -1379,7 +1385,7 @@ async function startServer() {
           closureIdSet.has(id) ||
           !isValidDateStr(dateStr) ||
           !Number.isInteger(hour) ||
-          hour < COURT_OPEN_HOUR ||
+          hour < 7 ||
           hour >= COURT_CLOSE_HOUR ||
           !reasonText ||
           closureKeySet.has(key)
@@ -1423,7 +1429,7 @@ async function startServer() {
           !reportedApt ||
           !isValidDateStr(dateStr) ||
           !Number.isInteger(hour) ||
-          hour < COURT_OPEN_HOUR ||
+          hour < 7 ||
           hour >= COURT_CLOSE_HOUR
         ) {
           continue;
@@ -1953,14 +1959,17 @@ async function startServer() {
         res.status(400).json({ error: 'Geçmiş tarihler için kort kapatma kaydı oluşturulamaz.' });
         return;
       }
+      const openHour = getCourtOpenHourForDate(dateStr);
       if (
         !Number.isInteger(startHour) ||
         !Number.isInteger(endHour) ||
-        startHour < COURT_OPEN_HOUR ||
+        startHour < openHour ||
         endHour > COURT_CLOSE_HOUR ||
         startHour >= endHour
       ) {
-        res.status(400).json({ error: 'Geçerli bir saat aralığı seçin (07:00 - 23:00).' });
+        res.status(400).json({
+          error: `Geçerli bir saat aralığı seçin (${getCourtHoursLabelForDate(dateStr)}).`,
+        });
         return;
       }
       if (!reasonType) {
@@ -2129,8 +2138,11 @@ async function startServer() {
         });
         return;
       }
-      if (!Number.isInteger(hour) || hour < COURT_OPEN_HOUR || hour >= COURT_CLOSE_HOUR) {
-        res.status(400).json({ error: 'Geçersiz saat seçimi (07:00 - 23:00).' });
+      const openHour = getCourtOpenHourForDate(dateStr);
+      if (!Number.isInteger(hour) || hour < openHour || hour >= COURT_CLOSE_HOUR) {
+        res.status(400).json({
+          error: `Geçersiz saat seçimi (${getCourtHoursLabelForDate(dateStr)}).`,
+        });
         return;
       }
       if (noteRaw.length > 300) {
@@ -2348,14 +2360,17 @@ async function startServer() {
         res.status(400).json({ error: 'Geçerli ve bugünden eski olmayan bir tarih seçin.' });
         return;
       }
+      const openHour = getCourtOpenHourForDate(dateStr);
       if (
         !Number.isInteger(startHour) ||
         !Number.isInteger(endHour) ||
-        startHour < COURT_OPEN_HOUR ||
+        startHour < openHour ||
         endHour > COURT_CLOSE_HOUR ||
         endHour <= startHour
       ) {
-        res.status(400).json({ error: 'Geçerli bir saat aralığı seçin (07:00 - 23:00).' });
+        res.status(400).json({
+          error: `Geçerli bir saat aralığı seçin (${getCourtHoursLabelForDate(dateStr)}).`,
+        });
         return;
       }
       if (noteRaw.length > 240) {
@@ -2635,7 +2650,7 @@ async function startServer() {
       }
 
       const existing = dailyAgg.get(ist.dateStr);
-      const priority = ist.hour >= 11 && ist.hour <= 16 ? 2 : ist.hour >= 7 && ist.hour <= 22 ? 1 : 0;
+      const priority = ist.hour >= 11 && ist.hour <= 16 ? 2 : ist.hour >= 8 && ist.hour <= 22 ? 1 : 0;
       if (!existing) {
         dailyAgg.set(ist.dateStr, {
           minC: tempC,

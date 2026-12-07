@@ -33,6 +33,11 @@ import {
   getTodayIstanbulDateStr,
   pad2,
 } from '../lib/api';
+import {
+  COURT_CLOSE_HOUR,
+  getCourtHoursLabelForDate,
+  getCourtOpenHourForDate,
+} from '../shared/courtHours';
 import courtVenueImg from '../assets/images/tennis_court_venue_1795610561470.jpg';
 import { downloadIcsCalendarEvent } from '../lib/calendar';
 import type {
@@ -122,14 +127,16 @@ export function CourtScheduleView({
   }, [weather, tomorrowStr]);
 
   const todayHourlyCourt = useMemo(() => {
+    const openHour = getCourtOpenHourForDate(todayStr);
     return (weather?.hourly ?? []).filter(
-      (h) => h.dateStr === todayStr && h.hour >= 7 && h.hour <= 22
+      (h) => h.dateStr === todayStr && h.hour >= openHour && h.hour < COURT_CLOSE_HOUR
     );
   }, [weather, todayStr]);
 
   const tomorrowHourlyCourt = useMemo(() => {
+    const openHour = getCourtOpenHourForDate(tomorrowStr);
     return (weather?.hourly ?? []).filter(
-      (h) => h.dateStr === tomorrowStr && h.hour >= 7 && h.hour <= 22
+      (h) => h.dateStr === tomorrowStr && h.hour >= openHour && h.hour < COURT_CLOSE_HOUR
     );
   }, [weather, tomorrowStr]);
 
@@ -251,7 +258,7 @@ export function CourtScheduleView({
             </div>
           </div>
 
-          {/* Row 2: Readable Single-Row Hourly Strip (07:00 - 23:00 for Selected Weather Day) */}
+          {/* Row 2: Readable Single-Row Hourly Strip (Court Operating Hours for Selected Weather Day) */}
           {activeHourlyCourt.length > 0 && (
             <div className="flex items-stretch gap-2 overflow-x-auto pt-2 border-t border-slate-100 pb-0.5">
               {activeHourlyCourt.map((h) => {
@@ -338,7 +345,7 @@ export function CourtScheduleView({
                   {schedule?.nowIstanbulLabel || 'Saat yükleniyor'}
                 </span>
                 <span aria-hidden="true">·</span>
-                <span>07:00 - 23:00</span>
+                <span>{getCourtHoursLabelForDate(todayStr)}</span>
               </div>
 
               <h1 className="font-display text-lg sm:text-2xl font-bold tracking-tight text-slate-900 text-balance leading-snug">

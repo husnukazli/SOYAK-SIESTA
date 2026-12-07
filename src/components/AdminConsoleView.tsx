@@ -40,6 +40,11 @@ import {
   pad2,
 } from '../lib/api';
 import { exportArchiveToPdf } from '../lib/exportPdf';
+import {
+  COURT_CLOSE_HOUR,
+  getCourtHoursLabelForDate,
+  getCourtOpenHourForDate,
+} from '../shared/courtHours';
 import type {
   AdminOverviewResponse,
   AuthSession,
@@ -207,6 +212,9 @@ export function AdminConsoleView({
 
   const apartments = overview?.apartments ?? [];
   const todayStr = overview?.todayStr || getTodayIstanbulDateStr();
+  const closureTargetDate = closureDate || todayStr;
+  const closureOpenHour = getCourtOpenHourForDate(closureTargetDate);
+  const closureHoursLabel = getCourtHoursLabelForDate(closureTargetDate);
 
   useEffect(() => {
     if (apartments.length > 0 && !apartments.some((a) => a.apartmentNo === violationApt)) {
@@ -655,6 +663,9 @@ export function AdminConsoleView({
     setActionError(null);
     setActionSuccess(null);
     const targetDate = closureDate || todayStr;
+    const minOpenHour = getCourtOpenHourForDate(targetDate);
+    const effectiveStartHour = Math.max(closureStartHour, minOpenHour);
+    const effectiveEndHour = Math.max(closureEndHour, effectiveStartHour + 1);
     if (closureReasonText.trim().length < 3) {
       setActionError('Lütfen en az 3 karakterlik bir kort kapatma gerekçesi yazın.');
       return;
@@ -663,8 +674,8 @@ export function AdminConsoleView({
     try {
       const res = await api.adminCreateClosures(session.token, {
         dateStr: targetDate,
-        startHour: closureStartHour,
-        endHour: closureEndHour,
+        startHour: effectiveStartHour,
+        endHour: effectiveEndHour,
         reasonType: closureReasonType,
         reasonText: closureReasonText.trim(),
         cancelExisting: closureCancelExisting,
@@ -1809,8 +1820,18 @@ export function AdminConsoleView({
                 id="closure-date"
                 type="date"
                 min={todayStr}
-                value={closureDate || todayStr}
-                onChange={(e) => setClosureDate(e.target.value)}
+                value={closureTargetDate}
+                onChange={(e) => {
+                  const nextDate = e.target.value;
+                  setClosureDate(nextDate);
+                  const nextOpen = getCourtOpenHourForDate(nextDate || todayStr);
+                  if (closureStartHour < nextOpen) {
+                    setClosureStartHour(nextOpen);
+                    if (closureEndHour <= nextOpen) {
+                      setClosureEndHour(Math.min(COURT_CLOSE_HOUR, nextOpen + 1));
+                    }
+                  }
+                }}
                 className="w-full h-11 px-3 bg-white border border-slate-300 rounded-xl text-xs font-mono focus:outline-none focus:ring-2 focus:ring-emerald-700"
                 required
               />
@@ -1822,12 +1843,12 @@ export function AdminConsoleView({
                 <button
                   type="button"
                   onClick={() => {
-                    setClosureStartHour(7);
-                    setClosureEndHour(23);
+                    setClosureStartHour(closureOpenHour);
+                    setClosureEndHour(COURT_CLOSE_HOUR);
                   }}
                   className="text-[11px] font-semibold text-emerald-800 hover:text-emerald-950 underline cursor-pointer"
                 >
-                  Tüm Günü Seç (07:00 - 23:00)
+                  Tüm Günü Seç ({closureHoursLabel})
                 </button>
               </div>
               <div className="grid grid-cols-2 gap-3">
@@ -1837,7 +1858,7 @@ export function AdminConsoleView({
                   </label>
                   <select
                     id="closure-start"
-                    value={closureStartHour}
+                    value={Math.max(closureStartHour, closureOpenHour)}
                     onChange={(e) => {
                       const nextStart = Number(e.target.value);
                       setClosureStartHour(nextStart);
@@ -1847,7 +1868,10 @@ export function AdminConsoleView({
                     }}
                     className="w-full h-11 px-3 bg-white border border-slate-300 rounded-xl text-xs font-mono"
                   >
-                    {Array.from({ length: 16 }, (_, i) => 7 + i).map((h) => (
+                    {Array.from(
+                      { length: COURT_CLOSE_HOUR - closureOpenHour },
+                      (_, i) => closureOpenHour + i
+                    ).map((h) => (
                       <option key={h} value={h}>
                         {pad2(h)}:00
                       </option>
@@ -1860,12 +1884,15 @@ export function AdminConsoleView({
                   </label>
                   <select
                     id="closure-end"
-                    value={closureEndHour}
+                    value={Math.max(closureEndHour, Math.max(closureStartHour, closureOpenHour) + 1)}
                     onChange={(e) => setClosureEndHour(Number(e.target.value))}
                     className="w-full h-11 px-3 bg-white border border-slate-300 rounded-xl text-xs font-mono"
                   >
-                    {Array.from({ length: 16 }, (_, i) => 8 + i)
-                      .filter((h) => h > closureStartHour)
+                    {Array.from(
+                      { length: COURT_CLOSE_HOUR - closureOpenHour },
+                      (_, i) => closureOpenHour + 1 + i
+                    )
+                      .filter((h) => h > Math.max(closureStartHour, closureOpenHour))
                       .map((h) => (
                         <option key={h} value={h}>
                           {pad2(h)}:00
