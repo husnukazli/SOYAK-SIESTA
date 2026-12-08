@@ -14,13 +14,15 @@ import type {
   PartnerPostItem,
   PartnerPostStatus,
   PartnerReplyItem,
+  PenaltyAction,
   PenaltyItem,
+  PenaltyType,
   PlayType,
   ReservationItem,
 } from '../shared/types.ts';
 import {
   getIstanbulClock,
-  LATE_CANCEL_WINDOW_DAYS,
+  getIstanbulMonthStartMs,
   PRIME_HOURS,
   shiftDateStr,
 } from './rules.ts';
@@ -222,8 +224,8 @@ export async function initDatabase(): Promise<void> {
       CREATE TABLE IF NOT EXISTS penalties (
         id SERIAL PRIMARY KEY,
         apartment_no TEXT NOT NULL REFERENCES apartments(apartment_no) ON DELETE CASCADE,
-        type TEXT NOT NULL CHECK(type IN ('late_cancellation', 'non_resident_violation')),
-        action TEXT NOT NULL CHECK(action IN ('warning', 'ban_7d', 'ban_30d')),
+        type TEXT NOT NULL CHECK(type IN ('late_cancellation', 'no_show', 'non_resident_violation')),
+        action TEXT NOT NULL CHECK(action IN ('warning', 'ban_7d', 'ban_10d', 'ban_30d')),
         reservation_id INTEGER REFERENCES reservations(id) ON DELETE SET NULL,
         note TEXT NOT NULL,
         fee_amount TEXT,
@@ -295,6 +297,41 @@ export async function initDatabase(): Promise<void> {
         ON no_show_reports(reporter_apartment_no, date_str, hour)
         WHERE status = 'pending';
     `);
+
+    // Migrate existing PostgreSQL penalties check constraints to include no_show and ban_10d
+    const pgCheckConstraints = await pool.query<{ conname: string; def: string }>(`
+      SELECT conname, pg_get_constraintdef(oid) AS def
+      FROM pg_constraint
+      WHERE conrelid = 'penalties'::regclass AND contype = 'c'
+    `);
+    let hasUpdatedTypeCheck = false;
+    let hasUpdatedActionCheck = false;
+    for (const row of pgCheckConstraints.rows) {
+      if (row.def.includes('late_cancellation') && !row.def.includes('no_show')) {
+        await pool.query(`ALTER TABLE penalties DROP CONSTRAINT IF EXISTS "${row.conname}"`);
+      } else if (row.def.includes('no_show')) {
+        hasUpdatedTypeCheck = true;
+      }
+      if (row.def.includes('ban_7d') && !row.def.includes('ban_10d')) {
+        await pool.query(`ALTER TABLE penalties DROP CONSTRAINT IF EXISTS "${row.conname}"`);
+      } else if (row.def.includes('ban_10d')) {
+        hasUpdatedActionCheck = true;
+      }
+    }
+    if (!hasUpdatedTypeCheck) {
+      await pool.query(`
+        ALTER TABLE penalties
+        ADD CONSTRAINT penalties_type_check
+        CHECK(type IN ('late_cancellation', 'no_show', 'non_resident_violation'))
+      `);
+    }
+    if (!hasUpdatedActionCheck) {
+      await pool.query(`
+        ALTER TABLE penalties
+        ADD CONSTRAINT penalties_action_check
+        CHECK(action IN ('warning', 'ban_7d', 'ban_10d', 'ban_30d'))
+      `);
+    }
   } else {
     if (!sqliteDb) {
       const { default: BetterSqlite3 } = await import('better-sqlite3');
@@ -348,8 +385,8 @@ export async function initDatabase(): Promise<void> {
       CREATE TABLE IF NOT EXISTS penalties (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         apartment_no TEXT NOT NULL REFERENCES apartments(apartment_no) ON DELETE CASCADE,
-        type TEXT NOT NULL CHECK(type IN ('late_cancellation', 'non_resident_violation')),
-        action TEXT NOT NULL CHECK(action IN ('warning', 'ban_7d', 'ban_30d')),
+        type TEXT NOT NULL CHECK(type IN ('late_cancellation', 'no_show', 'non_resident_violation')),
+        action TEXT NOT NULL CHECK(action IN ('warning', 'ban_7d', 'ban_10d', 'ban_30d')),
         reservation_id INTEGER REFERENCES reservations(id) ON DELETE SET NULL,
         note TEXT NOT NULL,
         fee_amount TEXT,
@@ -425,6 +462,46 @@ export async function initDatabase(): Promise<void> {
     const cols = conn.prepare('PRAGMA table_info(apartments)').all() as { name: string }[];
     if (!cols.some((c) => c.name === 'password_encrypted')) {
       conn.exec('ALTER TABLE apartments ADD COLUMN password_encrypted TEXT');
+    }
+
+    const penTableRow = conn
+      .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'penalties'")
+      .get() as { sql?: string } | undefined;
+    if (
+      penTableRow?.sql &&
+      (!penTableRow.sql.includes("'no_show'") || !penTableRow.sql.includes("'ban_10d'"))
+    ) {
+      conn.pragma('foreign_keys = OFF');
+      try {
+        conn.exec(`
+          BEGIN IMMEDIATE;
+          CREATE TABLE penalties_new (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            apartment_no TEXT NOT NULL REFERENCES apartments(apartment_no) ON DELETE CASCADE,
+            type TEXT NOT NULL CHECK(type IN ('late_cancellation', 'no_show', 'non_resident_violation')),
+            action TEXT NOT NULL CHECK(action IN ('warning', 'ban_7d', 'ban_10d', 'ban_30d')),
+            reservation_id INTEGER REFERENCES reservations(id) ON DELETE SET NULL,
+            note TEXT NOT NULL,
+            fee_amount TEXT,
+            created_at_ms INTEGER NOT NULL
+          );
+          INSERT INTO penalties_new (id, apartment_no, type, action, reservation_id, note, fee_amount, created_at_ms)
+          SELECT id, apartment_no, type, action, reservation_id, note, fee_amount, created_at_ms FROM penalties;
+          DROP TABLE penalties;
+          ALTER TABLE penalties_new RENAME TO penalties;
+          CREATE INDEX IF NOT EXISTS idx_penalties_apt_created ON penalties(apartment_no, created_at_ms);
+          COMMIT;
+        `);
+      } catch (migrationErr) {
+        try {
+          conn.exec('ROLLBACK');
+        } catch {
+          // Ignore rollback failure
+        }
+        throw migrationErr;
+      } finally {
+        conn.pragma('foreign_keys = ON');
+      }
     }
   }
 
@@ -673,8 +750,8 @@ export interface RawReservationRow {
 export interface RawPenaltyRow {
   id: number | string;
   apartment_no: string;
-  type: 'late_cancellation' | 'non_resident_violation';
-  action: 'warning' | 'ban_7d' | 'ban_30d';
+  type: PenaltyType;
+  action: PenaltyAction;
   reservation_id: number | string | null;
   note: string;
   fee_amount: string | null;
@@ -836,10 +913,15 @@ export async function getApartmentSummary(
 
   if (!aptRow) return null;
 
-  const cutoff15d = nowMs - LATE_CANCEL_WINDOW_DAYS * 24 * 60 * 60 * 1000;
+  const monthStartMs = getIstanbulMonthStartMs(nowMs);
   const lateCancelRow = await executor.queryOne<{ cnt: number | string }>(
     "SELECT COUNT(*) as cnt FROM penalties WHERE apartment_no = ? AND type = 'late_cancellation' AND created_at_ms >= ?",
-    [apartmentNo, cutoff15d]
+    [apartmentNo, monthStartMs]
+  );
+
+  const noShowRow = await executor.queryOne<{ cnt: number | string }>(
+    "SELECT COUNT(*) as cnt FROM penalties WHERE apartment_no = ? AND type = 'no_show' AND created_at_ms >= ?",
+    [apartmentNo, monthStartMs]
   );
 
   const violationRow = await executor.queryOne<{ cnt: number | string }>(
@@ -861,7 +943,8 @@ export async function getApartmentSummary(
     hasPassword: Boolean(aptRow.password_hash),
     banUntilMs: activeBanUntil,
     banReason: activeBanUntil ? aptRow.ban_reason : null,
-    lateCancelsLast15d: Number(lateCancelRow?.cnt ?? 0),
+    lateCancelsThisMonth: Number(lateCancelRow?.cnt ?? 0),
+    noShowsThisMonth: Number(noShowRow?.cnt ?? 0),
     nonResidentViolations: Number(violationRow?.cnt ?? 0),
     activeReservation: activeResRow ? mapReservationRow(activeResRow) : null,
   };
@@ -917,7 +1000,7 @@ export async function getAllApartmentSummaries(
   nowMs: number = Date.now(),
   options: { includePasscodes?: boolean } = {}
 ): Promise<ApartmentSummary[]> {
-  const cutoff15d = nowMs - LATE_CANCEL_WINDOW_DAYS * 24 * 60 * 60 * 1000;
+  const monthStartMs = getIstanbulMonthStartMs(nowMs);
 
   const aptRows = await db.queryAll<{
     apartment_no: string;
@@ -932,7 +1015,11 @@ export async function getAllApartmentSummaries(
 
   const lateCounts = await db.queryAll<{ apartment_no: string; cnt: number | string }>(
     "SELECT apartment_no, COUNT(*) as cnt FROM penalties WHERE type = 'late_cancellation' AND created_at_ms >= ? GROUP BY apartment_no",
-    [cutoff15d]
+    [monthStartMs]
+  );
+  const noShowCounts = await db.queryAll<{ apartment_no: string; cnt: number | string }>(
+    "SELECT apartment_no, COUNT(*) as cnt FROM penalties WHERE type = 'no_show' AND created_at_ms >= ? GROUP BY apartment_no",
+    [monthStartMs]
   );
   const violationCounts = await db.queryAll<{ apartment_no: string; cnt: number | string }>(
     "SELECT apartment_no, COUNT(*) as cnt FROM penalties WHERE type = 'non_resident_violation' GROUP BY apartment_no"
@@ -943,6 +1030,7 @@ export async function getAllApartmentSummaries(
   );
 
   const lateMap = new Map(lateCounts.map((r) => [r.apartment_no, Number(r.cnt)]));
+  const noShowMap = new Map(noShowCounts.map((r) => [r.apartment_no, Number(r.cnt)]));
   const violationMap = new Map(violationCounts.map((r) => [r.apartment_no, Number(r.cnt)]));
   const activeResMap = new Map<string, ReservationItem>();
   for (const row of activeReservations) {
@@ -965,7 +1053,8 @@ export async function getAllApartmentSummaries(
           : {}),
         banUntilMs: activeBanUntil,
         banReason: activeBanUntil ? aptRow.ban_reason : null,
-        lateCancelsLast15d: lateMap.get(aptRow.apartment_no) ?? 0,
+        lateCancelsThisMonth: lateMap.get(aptRow.apartment_no) ?? 0,
+        noShowsThisMonth: noShowMap.get(aptRow.apartment_no) ?? 0,
         nonResidentViolations: violationMap.get(aptRow.apartment_no) ?? 0,
         activeReservation: activeResMap.get(aptRow.apartment_no) ?? null,
       };

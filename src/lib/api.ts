@@ -148,7 +148,8 @@ export const api = {
   cancelReservation: (token: string, reservationId: number) =>
     apiFetch<{
       lateCancel: boolean;
-      penaltyAction: 'warning' | 'ban_7d' | null;
+      penaltyType: 'late_cancellation' | 'no_show' | null;
+      penaltyAction: 'warning' | 'ban_7d' | 'ban_10d' | null;
       banUntilMs: number | null;
       message: string;
     }>(
@@ -265,6 +266,28 @@ export const api = {
       feeAmount: string | null;
     }>(
       '/api/admin/violations',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+      token
+    ),
+
+  adminLogNoShow: (
+    token: string,
+    payload: {
+      apartmentNo: string;
+      reportId?: number | null;
+      reservationId?: number | null;
+      note?: string;
+    }
+  ) =>
+    apiFetch<{
+      action: 'warning' | 'ban_10d';
+      banUntilMs: number | null;
+      note: string;
+    }>(
+      '/api/admin/no-shows',
       {
         method: 'POST',
         body: JSON.stringify(payload),

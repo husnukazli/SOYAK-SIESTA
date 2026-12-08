@@ -46,12 +46,15 @@ import {
   getCourtHoursLabelForDate,
   getCourtOpenHourForDate,
   getIstanbulClock,
+  getIstanbulMonthStartMs,
   getSlotBoundsMs,
   isPrimeHour,
   isValidDateStr,
   LATE_CANCEL_BAN_DAYS,
-  LATE_CANCEL_WINDOW_DAYS,
+  LATE_CANCEL_WARNING_LIMIT,
   MAX_BOOKING_DAYS_AHEAD,
+  NO_SHOW_BAN_DAYS,
+  NO_SHOW_WARNING_LIMIT,
   pad2,
   shiftDateStr,
   VIOLATION_BAN_DAYS,
@@ -264,26 +267,26 @@ async function sendAdminEmail(params: {
 
 async function sendAdminNoShowEmail(report: NoShowReportItem): Promise<boolean> {
   const hourRange = `${pad2(report.hour)}:00 - ${pad2(report.hour + 1)}:00`;
-  const subject = `[Soyak Siesta Tenis] Kullanılmayan Rezervasyon İhbarı · Daire ${report.reportedApartmentNo}`;
+  const subject = `[Soyak Siesta Tenis] Kullanılmayan Rezervasyon Bildirimi · Daire ${report.reportedApartmentNo}`;
   const noteText = report.note || 'Ek açıklama girilmedi.';
   const textBody = [
-    'Soyak Siesta Tenis Kortu - Kullanılmayan Rezervasyon İhbarı',
+    'Soyak Siesta Tenis Kortu - Kullanılmayan Rezervasyon Bildirimi',
     `Tarih: ${report.dateStr}`,
     `Saat: ${hourRange}`,
     `Rezervasyon Sahibi: Daire ${report.reportedApartmentNo}`,
-    `İhbar Eden: Daire ${report.reporterApartmentNo}`,
+    `Bildiren: Daire ${report.reporterApartmentNo}`,
     `Not: ${noteText}`,
     '',
-    'Detayları incelemek için Yönetim Paneli -> Kullanılmayan Rezervasyon İhbarları bölümünü açabilirsiniz.',
+    'Detayları incelemek için Yönetim Paneli -> Bildirimler bölümünü açabilirsiniz.',
   ].join('\n');
 
   const htmlBody = `
     <div style="font-family: Arial, sans-serif; color: #0f172a; line-height: 1.5;">
-      <h2 style="margin-bottom: 8px;">Kullanılmayan Rezervasyon İhbarı</h2>
+      <h2 style="margin-bottom: 8px;">Kullanılmayan Rezervasyon Bildirimi</h2>
       <p style="margin: 4px 0;"><strong>Tarih:</strong> ${escapeHtml(report.dateStr)}</p>
       <p style="margin: 4px 0;"><strong>Saat Dilimi:</strong> ${escapeHtml(hourRange)}</p>
       <p style="margin: 4px 0;"><strong>Rezervasyon Sahibi:</strong> Daire ${escapeHtml(report.reportedApartmentNo)}</p>
-      <p style="margin: 4px 0;"><strong>İhbar Eden:</strong> Daire ${escapeHtml(report.reporterApartmentNo)}</p>
+      <p style="margin: 4px 0;"><strong>Bildiren:</strong> Daire ${escapeHtml(report.reporterApartmentNo)}</p>
       <p style="margin: 4px 0;"><strong>Açıklama:</strong> ${escapeHtml(noteText)}</p>
     </div>
   `;
@@ -333,26 +336,46 @@ async function sendAdminReservationCancelledEmail(params: {
   dateStr: string;
   hour: number;
   lateCancel: boolean;
-  penaltyAction: 'warning' | 'ban_7d' | null;
+  penaltyType: 'late_cancellation' | 'no_show' | null;
+  penaltyAction: 'warning' | 'ban_7d' | 'ban_10d' | null;
   banUntilMs: number | null;
   message: string;
 }): Promise<void> {
   if (!isEmailNotificationsConfigured()) return;
   const hourRange = `${pad2(params.hour)}:00 - ${pad2(params.hour + 1)}:00`;
   const banLabel = params.banUntilMs ? getIstanbulClock(params.banUntilMs).label : null;
+  const isNoShow = params.penaltyType === 'no_show';
 
-  const subject = params.lateCancel
-    ? `[Soyak Siesta Tenis] GEÇ İPTAL (${params.penaltyAction === 'ban_7d' ? '1 Hafta Kısıtlama' : 'Uyarı'}) · Daire ${params.apartmentNo}`
-    : `[Soyak Siesta Tenis] Rezervasyon İptali · Daire ${params.apartmentNo} (${params.dateStr} ${pad2(params.hour)}:00)`;
+  const subject = isNoShow
+    ? `[Soyak Siesta Tenis] SON 30 DK İPTAL / NO-SHOW (${
+        params.penaltyAction === 'ban_10d' ? '10 Gün Kısıtlama' : 'Uyarı'
+      }) · Daire ${params.apartmentNo}`
+    : params.lateCancel
+    ? `[Soyak Siesta Tenis] GEÇ İPTAL (${
+        params.penaltyAction === 'ban_7d' ? '1 Hafta Kısıtlama' : 'Uyarı'
+      }) · Daire ${params.apartmentNo}`
+    : `[Soyak Siesta Tenis] Rezervasyon İptali · Daire ${params.apartmentNo} (${params.dateStr} ${pad2(
+        params.hour
+      )}:00)`;
 
-  const statusText = params.lateCancel
+  const statusText = isNoShow
+    ? params.penaltyAction === 'ban_10d'
+      ? 'Son 30 Dakika İptali (No-Show) — 10 Gün Rezervasyon Kısıtlaması Uygulandı'
+      : 'Son 30 Dakika İptali (No-Show) — Bu Ay İlk Uyarı Verildi'
+    : params.lateCancel
     ? params.penaltyAction === 'ban_7d'
-      ? 'Geç İptal — 1 Hafta Rezervasyon Kısıtlaması Uygulandı'
-      : 'Geç İptal — 15 Günlük Pencere İlk Uyarı Verildi'
+      ? 'Geç İptal — 1 Hafta (7 Gün) Rezervasyon Kısıtlaması Uygulandı'
+      : 'Geç İptal — Bu Ay Uyarı Verildi'
     : 'Cezasız İptal';
 
+  const titleLabel = isNoShow
+    ? 'Son 30 Dakika İptali (No-Show)'
+    : params.lateCancel
+    ? 'Geç İptal Bildirimi'
+    : 'Rezervasyon İptali';
+
   const textBody = [
-    `Soyak Siesta Tenis Kortu - ${params.lateCancel ? 'Geç İptal Bildirimi' : 'Rezervasyon İptali'}`,
+    `Soyak Siesta Tenis Kortu - ${titleLabel}`,
     `Daire: Daire ${params.apartmentNo}`,
     `Tarih: ${params.dateStr}`,
     `Saat: ${hourRange}`,
@@ -361,11 +384,15 @@ async function sendAdminReservationCancelledEmail(params: {
     `Detay: ${params.message}`,
   ].join('\n');
 
-  const headingColor = params.lateCancel ? '#b91c1c' : '#334155';
+  const headingColor = isNoShow ? '#9f1239' : params.lateCancel ? '#b91c1c' : '#334155';
   const htmlBody = `
     <div style="font-family: Arial, sans-serif; color: #0f172a; line-height: 1.5;">
       <h2 style="margin-bottom: 8px; color: ${headingColor};">${
-        params.lateCancel ? 'Geç İptal Bildirimi' : 'Rezervasyon İptali (Cezasız)'
+        isNoShow
+          ? 'Son 30 Dakika İptali (No-Show İşlemi)'
+          : params.lateCancel
+          ? 'Geç İptal Bildirimi'
+          : 'Rezervasyon İptali (Cezasız)'
       }</h2>
       <p style="margin: 4px 0;"><strong>Daire:</strong> Daire ${escapeHtml(params.apartmentNo)}</p>
       <p style="margin: 4px 0;"><strong>Tarih:</strong> ${escapeHtml(params.dateStr)}</p>
@@ -429,7 +456,7 @@ async function sendAdminBackupEmail(
         <li><strong>İhlal / Ceza:</strong> ${penCount}</li>
         <li><strong>Oyun Arkadaşı İlanı:</strong> ${postCount}</li>
         <li><strong>Kort Kapatma:</strong> ${closureCount}</li>
-        <li><strong>Kullanılmayan Rezervasyon İhbarı:</strong> ${noShowCount}</li>
+        <li><strong>Kullanılmayan Rezervasyon Bildirimi:</strong> ${noShowCount}</li>
       </ul>
       <p style="margin: 8px 0; font-size: 13px; color: #475569;">
         Tam sistem yedeği ekteki <strong>${escapeHtml(fileName)}</strong> dosyasında yer almaktadır.
@@ -1085,8 +1112,9 @@ async function startServer() {
         }
 
         const isLate = cancelPolicy.isLate;
+        const isLastMinuteNoShow = cancelPolicy.isLastMinuteNoShow;
 
-        if (!isLate) {
+        if (!isLate && !isLastMinuteNoShow) {
           await tx.execute(
             "UPDATE reservations SET status = 'cancelled_ontime', cancelled_at_ms = ?, late_cancel = 0 WHERE id = ?",
             [clock.nowMs, resId]
@@ -1094,26 +1122,96 @@ async function startServer() {
 
           return {
             lateCancel: false,
-            penaltyAction: null as 'warning' | 'ban_7d' | null,
+            penaltyType: null as 'late_cancellation' | 'no_show' | null,
+            penaltyAction: null as 'warning' | 'ban_7d' | 'ban_10d' | null,
             banUntilMs: null as number | null,
             message: cancelPolicy.bookedInsideGraceWindow
-              ? 'Rezervasyon başlangıç saatine 1 saatten fazla süre kala cezasız olarak iptal edildi.'
+              ? 'Rezervasyon son dakika tolerans süresi içinde cezasız olarak iptal edildi.'
               : 'Rezervasyon 3 saatten uzun süre kala cezasız olarak iptal edildi.',
             cancelledReservation: { dateStr: row.date_str, hour: slotHour },
           };
         }
 
-        const cutoff15d = clock.nowMs - LATE_CANCEL_WINDOW_DAYS * 24 * 60 * 60 * 1000;
+        if (isLastMinuteNoShow) {
+          const monthStartMs = getIstanbulMonthStartMs(clock.nowMs);
+          const priorNoShowRow = await tx.queryOne<{ cnt: number | string }>(
+            "SELECT COUNT(*) as cnt FROM penalties WHERE apartment_no = ? AND type = 'no_show' AND created_at_ms >= ?",
+            [apartmentNo, monthStartMs]
+          );
+          const priorCount = Number(priorNoShowRow?.cnt ?? 0);
+          const isRepeat = priorCount >= NO_SHOW_WARNING_LIMIT;
+          const action: 'warning' | 'ban_10d' = isRepeat ? 'ban_10d' : 'warning';
+          const note = isRepeat
+            ? `Başlangıca 30 dakikadan az kala iptal / No-Show tekrarı (${row.date_str} ${pad2(
+                slotHour
+              )}:00). Aynı takvim ayı içinde tekrarlandığı için 10 günlük rezervasyon hakkı iptali uygulandı.`
+            : `Başlangıca 30 dakikadan az kala iptal edildiği için No-Show sayıldı (${
+                row.date_str
+              } ${pad2(
+                slotHour
+              )}:00). Bu ay içindeki ilk No-Show için uyarı verildi; aynı ay içinde tekrarı halinde 10 gün rezervasyon hakkı iptal edilecektir.`;
+
+          await tx.execute(
+            "UPDATE reservations SET status = 'cancelled_late', cancelled_at_ms = ?, late_cancel = 1 WHERE id = ?",
+            [clock.nowMs, resId]
+          );
+
+          await tx.execute(
+            `INSERT INTO penalties (apartment_no, type, action, reservation_id, note, fee_amount, created_at_ms)
+             VALUES (?, 'no_show', ?, ?, ?, NULL, ?)`,
+            [apartmentNo, action, resId, note, clock.nowMs]
+          );
+
+          let banUntilMs: number | null = null;
+          if (isRepeat) {
+            banUntilMs = clock.nowMs + NO_SHOW_BAN_DAYS * 24 * 60 * 60 * 1000;
+            const aptRow = await tx.queryOne<{ ban_until_ms: number | string | null }>(
+              'SELECT ban_until_ms FROM apartments WHERE apartment_no = ?',
+              [apartmentNo]
+            );
+            const prevBan =
+              aptRow?.ban_until_ms !== null && aptRow?.ban_until_ms !== undefined
+                ? Number(aptRow.ban_until_ms)
+                : 0;
+            const effectiveBanUntil = Math.max(prevBan, banUntilMs);
+            await tx.execute(
+              'UPDATE apartments SET ban_until_ms = ?, ban_reason = ? WHERE apartment_no = ?',
+              [
+                effectiveBanUntil,
+                'Aynı ay içinde tekrarlanan No-Show / son 30 dk iptali (10 gün)',
+                apartmentNo,
+              ]
+            );
+            banUntilMs = effectiveBanUntil;
+          }
+
+          return {
+            lateCancel: true,
+            penaltyType: 'no_show' as const,
+            penaltyAction: action,
+            banUntilMs,
+            message: note,
+            cancelledReservation: { dateStr: row.date_str, hour: slotHour },
+          };
+        }
+
+        const monthStartMs = getIstanbulMonthStartMs(clock.nowMs);
         const priorLateCountRow = await tx.queryOne<{ cnt: number | string }>(
           "SELECT COUNT(*) as cnt FROM penalties WHERE apartment_no = ? AND type = 'late_cancellation' AND created_at_ms >= ?",
-          [apartmentNo, cutoff15d]
+          [apartmentNo, monthStartMs]
         );
 
-        const isRepeat = Number(priorLateCountRow?.cnt ?? 0) >= 1;
+        const priorLateCount = Number(priorLateCountRow?.cnt ?? 0);
+        const isRepeat = priorLateCount >= LATE_CANCEL_WARNING_LIMIT;
         const action: 'warning' | 'ban_7d' = isRepeat ? 'ban_7d' : 'warning';
+        const warningNumber = priorLateCount + 1;
         const note = isRepeat
-          ? `15 günlük süreç içinde tekrarlanan geç iptal (${row.date_str} ${pad2(slotHour)}:00). 1 haftalık rezervasyon hakkı iptali uygulandı.`
-          : `15 günlük süreç içinde ilk geç iptal (${row.date_str} ${pad2(slotHour)}:00). Uyarı verildi; tekrarı halinde 1 hafta rezervasyon hakkı iptal edilecektir.`;
+          ? `Aynı takvim ayı içinde 3. geç iptal (${row.date_str} ${pad2(
+              slotHour
+            )}:00). 1 haftalık (7 gün) rezervasyon hakkı iptali uygulandı.`
+          : `Bu takvim ayı içinde ${warningNumber}. geç iptal (${row.date_str} ${pad2(
+              slotHour
+            )}:00). Uyarı verildi (${warningNumber}/${LATE_CANCEL_WARNING_LIMIT}); aynı ay içinde 3. geç iptalde 1 hafta rezervasyon hakkı iptal edilecektir.`;
 
         await tx.execute(
           "UPDATE reservations SET status = 'cancelled_late', cancelled_at_ms = ?, late_cancel = 1 WHERE id = ?",
@@ -1133,17 +1231,21 @@ async function startServer() {
             'SELECT ban_until_ms FROM apartments WHERE apartment_no = ?',
             [apartmentNo]
           );
-          const prevBan = aptRow?.ban_until_ms !== null && aptRow?.ban_until_ms !== undefined ? Number(aptRow.ban_until_ms) : 0;
+          const prevBan =
+            aptRow?.ban_until_ms !== null && aptRow?.ban_until_ms !== undefined
+              ? Number(aptRow.ban_until_ms)
+              : 0;
           const effectiveBanUntil = Math.max(prevBan, banUntilMs);
           await tx.execute(
             'UPDATE apartments SET ban_until_ms = ?, ban_reason = ? WHERE apartment_no = ?',
-            [effectiveBanUntil, '15 gün içinde tekrarlanan geç iptal cezası (1 hafta)', apartmentNo]
+            [effectiveBanUntil, 'Aynı ay içinde 3. geç iptal cezası (1 hafta)', apartmentNo]
           );
           banUntilMs = effectiveBanUntil;
         }
 
         return {
           lateCancel: true,
+          penaltyType: 'late_cancellation' as const,
           penaltyAction: action,
           banUntilMs,
           message: note,
@@ -1171,6 +1273,7 @@ async function startServer() {
           dateStr: outcome.cancelledReservation.dateStr,
           hour: outcome.cancelledReservation.hour,
           lateCancel: outcome.lateCancel,
+          penaltyType: outcome.penaltyType,
           penaltyAction: outcome.penaltyAction,
           banUntilMs: outcome.banUntilMs,
           message: outcome.message,
@@ -1179,6 +1282,7 @@ async function startServer() {
 
       res.json({
         lateCancel: outcome.lateCancel,
+        penaltyType: outcome.penaltyType,
         penaltyAction: outcome.penaltyAction,
         banUntilMs: outcome.banUntilMs,
         message: outcome.message,
@@ -1403,7 +1507,7 @@ async function startServer() {
           `Veritabanı: ${isPostgres ? 'PostgreSQL (Kalıcı)' : 'Yerel SQLite'}`,
           '',
           'Bu mesajı görüyorsanız Resend e-posta bildirimleri başarıyla çalışıyor demektir.',
-          'Aktif bildirimler: Yeni rezervasyonlar, iptaller, geç iptaller, kullanılmayan rezervasyon ihbarları ve her gece 00:00 (TSİ) tam JSON yedeği.',
+          'Aktif bildirimler: Yeni rezervasyonlar, iptaller, geç iptaller, kullanılmayan rezervasyon bildirimleri ve her gece 00:00 (TSİ) tam JSON yedeği.',
         ].join('\n'),
         htmlBody: `
           <div style="font-family: Arial, sans-serif; color: #0f172a; line-height: 1.55;">
@@ -1416,7 +1520,7 @@ async function startServer() {
               Bu mesajı aldıysanız Resend e-posta altyapısı başarıyla çalışıyor demektir.
             </p>
             <p style="margin: 4px 0; font-size: 13px; color: #475569;">
-              <strong>Aktif bildirimler:</strong> Yeni rezervasyon, iptal, geç iptal, kullanılmayan rezervasyon ihbarı ve her gece 00:00 (TSİ) tam JSON yedeği.
+              <strong>Aktif bildirimler:</strong> Yeni rezervasyon, iptal, geç iptal, kullanılmayan rezervasyon bildirimi ve her gece 00:00 (TSİ) tam JSON yedeği.
             </p>
           </div>
         `,
@@ -1600,8 +1704,13 @@ async function startServer() {
           id <= 0 ||
           penIdSet.has(id) ||
           !aptSet.has(apartmentNo) ||
-          (p.type !== 'late_cancellation' && p.type !== 'non_resident_violation') ||
-          (p.action !== 'warning' && p.action !== 'ban_7d' && p.action !== 'ban_30d')
+          (p.type !== 'late_cancellation' &&
+            p.type !== 'no_show' &&
+            p.type !== 'non_resident_violation') ||
+          (p.action !== 'warning' &&
+            p.action !== 'ban_7d' &&
+            p.action !== 'ban_10d' &&
+            p.action !== 'ban_30d')
         ) {
           res.status(400).json({ error: 'Yedek dosyasında geçersiz ihlal/ceza kaydı tespit edildi.' });
           return;
@@ -2212,6 +2321,106 @@ async function startServer() {
     }
   });
 
+  // Record a verified No-Show (1st within 30d = warning, 2nd+ = 10-day ban)
+  app.post('/api/admin/no-shows', requireAuth('admin'), async (req, res) => {
+    try {
+      const apartmentNo =
+        typeof req.body?.apartmentNo === 'string' ? req.body.apartmentNo.trim() : '';
+      const noteRaw = typeof req.body?.note === 'string' ? req.body.note.trim() : '';
+      const reportId =
+        req.body?.reportId !== undefined && req.body?.reportId !== null
+          ? Number(req.body.reportId)
+          : null;
+      const reservationId =
+        req.body?.reservationId !== undefined && req.body?.reservationId !== null
+          ? Number(req.body.reservationId)
+          : null;
+
+      if (!apartmentNo) {
+        res.status(400).json({ error: 'Daire numarası seçilmelidir.' });
+        return;
+      }
+
+      const apt = await db.queryOne<{ apartment_no: string; ban_until_ms: number | string | null }>(
+        'SELECT apartment_no, ban_until_ms FROM apartments WHERE apartment_no = ?',
+        [apartmentNo]
+      );
+      if (!apt) {
+        res.status(404).json({ error: 'Daire bulunamadı.' });
+        return;
+      }
+
+      const clock = getClockNow();
+      const monthStartMs = getIstanbulMonthStartMs(clock.nowMs);
+
+      const outcome = await withTransaction(async (tx) => {
+        const priorRow = await tx.queryOne<{ cnt: number | string }>(
+          "SELECT COUNT(*) as cnt FROM penalties WHERE apartment_no = ? AND type = 'no_show' AND created_at_ms >= ?",
+          [apartmentNo, monthStartMs]
+        );
+
+        const isRepeat = Number(priorRow?.cnt ?? 0) >= NO_SHOW_WARNING_LIMIT;
+        const action: 'warning' | 'ban_10d' = isRepeat ? 'ban_10d' : 'warning';
+        const defaultNote = isRepeat
+          ? 'Aynı takvim ayı içinde tekrarlanan No-Show (rezervasyona gelmeme) tespiti. 10 günlük rezervasyon hakkı iptal edildi.'
+          : 'Rezervasyona gelmeme (No-Show) tespiti. Bu ay içindeki ilk uyarı verildi; aynı ay içinde tekrarı halinde 10 gün rezervasyon hakkı iptal edilir.';
+        const note = noteRaw
+          ? `${noteRaw} (${isRepeat ? 'No-Show Tekrarı — 10 gün kısıtlama' : 'No-Show — Bu Ay İlk Uyarı'})`
+          : defaultNote;
+
+        await tx.execute(
+          `INSERT INTO penalties (apartment_no, type, action, reservation_id, note, fee_amount, created_at_ms)
+           VALUES (?, 'no_show', ?, ?, ?, NULL, ?)`,
+          [
+            apartmentNo,
+            action,
+            reservationId && Number.isInteger(reservationId) ? reservationId : null,
+            note,
+            clock.nowMs,
+          ]
+        );
+
+        let banUntilMs: number | null = null;
+        if (isRepeat) {
+          banUntilMs = clock.nowMs + NO_SHOW_BAN_DAYS * 24 * 60 * 60 * 1000;
+          const prevBan = apt.ban_until_ms !== null ? Number(apt.ban_until_ms) : 0;
+          const effectiveBanUntil = Math.max(prevBan, banUntilMs);
+          await tx.execute(
+            'UPDATE apartments SET ban_until_ms = ?, ban_reason = ? WHERE apartment_no = ?',
+            [
+              effectiveBanUntil,
+              'Aynı ay içinde tekrarlanan No-Show cezası (10 gün)',
+              apartmentNo,
+            ]
+          );
+          banUntilMs = effectiveBanUntil;
+        }
+
+        if (reportId && Number.isInteger(reportId) && reportId > 0) {
+          const outcomeNote = isRepeat
+            ? 'No-Show doğrulandı · 10 gün kısıtlama uygulandı'
+            : 'No-Show doğrulandı · İlk uyarı işlendi';
+          await tx.execute(
+            "UPDATE no_show_reports SET status = 'reviewed', admin_note = COALESCE(NULLIF(admin_note, ''), ?), reviewed_at_ms = ? WHERE id = ?",
+            [outcomeNote, clock.nowMs, reportId]
+          );
+        }
+
+        return { action, banUntilMs, note };
+      });
+
+      broadcastEvent({ type: 'apartment:changed', apartmentNo });
+      if (reportId && Number.isInteger(reportId) && reportId > 0) {
+        broadcastEvent({ type: 'noshows:changed' });
+      }
+
+      res.status(201).json(outcome);
+    } catch (err) {
+      console.error('Log no-show error:', err);
+      res.status(500).json({ error: 'No-Show kaydı işlenirken hata oluştu.' });
+    }
+  });
+
   // Management override to lift an active apartment ban
   app.post('/api/admin/apartments/:apartmentNo/lift-ban', requireAuth('admin'), async (req, res) => {
     try {
@@ -2486,7 +2695,7 @@ async function startServer() {
       const { startMs } = getSlotBoundsMs(dateStr, hour);
       if (startMs > clock.nowMs) {
         res.status(400).json({
-          error: 'Henüz başlangıç saati gelmemiş bir rezervasyon için ihbar oluşturulamaz.',
+          error: 'Henüz başlangıç saati gelmemiş bir rezervasyon için bildirim oluşturulamaz.',
         });
         return;
       }
@@ -2500,7 +2709,7 @@ async function startServer() {
         return;
       }
       if (activeRes.apartment_no === reporterAptNo) {
-        res.status(400).json({ error: 'Kendi dairenizin rezervasyonunu ihbar edemezsiniz.' });
+        res.status(400).json({ error: 'Kendi dairenizin rezervasyonunu bildiremezsiniz.' });
         return;
       }
 
@@ -2510,7 +2719,7 @@ async function startServer() {
       );
       if (existingPending) {
         res.status(409).json({
-          error: 'Bu saat dilimi için yöneticiye iletilmiş bekleyen bir ihbarınız zaten bulunuyor.',
+          error: 'Bu saat dilimi için yöneticiye iletilmiş bekleyen bir bildiriminiz zaten bulunuyor.',
         });
         return;
       }
@@ -2535,7 +2744,7 @@ async function startServer() {
         [insertedId]
       );
       if (!createdRow) {
-        res.status(500).json({ error: 'İhbar kaydedildi ancak okunamadı.' });
+        res.status(500).json({ error: 'Bildirim kaydedildi ancak okunamadı.' });
         return;
       }
 
@@ -2548,12 +2757,12 @@ async function startServer() {
     } catch (err) {
       if (isUniqueConstraintError(err)) {
         res.status(409).json({
-          error: 'Bu saat dilimi için yöneticiye iletilmiş bekleyen bir ihbarınız zaten bulunuyor.',
+          error: 'Bu saat dilimi için yöneticiye iletilmiş bekleyen bir bildiriminiz zaten bulunuyor.',
         });
         return;
       }
       console.error('Create no-show report error:', err);
-      res.status(500).json({ error: 'İhbar gönderilirken bir hata oluştu.' });
+      res.status(500).json({ error: 'Bildirim gönderilirken bir hata oluştu.' });
     }
   });
 
@@ -2562,12 +2771,12 @@ async function startServer() {
     try {
       const reportId = Number(req.params.id);
       if (!Number.isInteger(reportId) || reportId <= 0) {
-        res.status(400).json({ error: 'Geçersiz ihbar numarası.' });
+        res.status(400).json({ error: 'Geçersiz bildirim numarası.' });
         return;
       }
       const nextStatus = req.body?.status;
       if (nextStatus !== 'reviewed' && nextStatus !== 'dismissed') {
-        res.status(400).json({ error: 'Geçersiz ihbar durumu.' });
+        res.status(400).json({ error: 'Geçersiz bildirim durumu.' });
         return;
       }
       const adminNoteRaw =
@@ -2578,7 +2787,7 @@ async function startServer() {
         [reportId]
       );
       if (!existing) {
-        res.status(404).json({ error: 'İhbar kaydı bulunamadı.' });
+        res.status(404).json({ error: 'Bildirim kaydı bulunamadı.' });
         return;
       }
 
@@ -2592,7 +2801,7 @@ async function startServer() {
       res.json({ ok: true, status: nextStatus });
     } catch (err) {
       console.error('Update no-show report error:', err);
-      res.status(500).json({ error: 'İhbar durumu güncellenemedi.' });
+      res.status(500).json({ error: 'Bildirim durumu güncellenemedi.' });
     }
   });
 
@@ -2601,19 +2810,19 @@ async function startServer() {
     try {
       const reportId = Number(req.params.id);
       if (!Number.isInteger(reportId) || reportId <= 0) {
-        res.status(400).json({ error: 'Geçersiz ihbar numarası.' });
+        res.status(400).json({ error: 'Geçersiz bildirim numarası.' });
         return;
       }
       const info = await db.execute('DELETE FROM no_show_reports WHERE id = ?', [reportId]);
       if (info.changes === 0) {
-        res.status(404).json({ error: 'İhbar kaydı bulunamadı.' });
+        res.status(404).json({ error: 'Bildirim kaydı bulunamadı.' });
         return;
       }
       broadcastEvent({ type: 'noshows:changed' });
       res.json({ ok: true });
     } catch (err) {
       console.error('Delete no-show report error:', err);
-      res.status(500).json({ error: 'İhbar kaydı silinemedi.' });
+      res.status(500).json({ error: 'Bildirim kaydı silinemedi.' });
     }
   });
 

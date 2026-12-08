@@ -432,9 +432,20 @@ export function exportArchiveToPdf(backup: SystemBackupPayload, todayStr: string
       ctx.fillText(fitSingleLine(ctx, `Daire ${p.apartmentNo}`, penCols[1].width - 16), cx, y + 23);
       cx += penCols[1].width;
 
-      const typeLabel = p.type === 'late_cancellation' ? 'Geç İptal' : 'Sakini İhlali';
+      const typeLabel =
+        p.type === 'late_cancellation'
+          ? 'Geç İptal'
+          : p.type === 'no_show'
+          ? 'No-Show'
+          : 'Sakini İhlali';
       const actionLabel =
-        p.action === 'warning' ? 'Uyarı' : p.action === 'ban_7d' ? '1 Hafta Ban' : '1 Ay Ban';
+        p.action === 'warning'
+          ? 'Uyarı'
+          : p.action === 'ban_7d'
+          ? '1 Hafta Ban'
+          : p.action === 'ban_10d'
+          ? '10 Gün Ban'
+          : '1 Ay Ban';
       ctx.font = `700 14px ${SANS_FONT}`;
       ctx.fillStyle = p.action === 'warning' ? '#b45309' : '#b91c1c';
       ctx.fillText(fitSingleLine(ctx, `${typeLabel} · ${actionLabel}`, penCols[2].width - 16), cx, y + 23);

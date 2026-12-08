@@ -93,12 +93,12 @@ export function NoShowReportModal({
         note: note.trim() || undefined,
       });
       onReported(
-        `${formatHourRange(selectedSlot.hour)} (Daire ${selectedSlot.reservation!.apartmentNo}) için kullanılmayan rezervasyon ihbarınız yönetime iletildi.`
+        `${formatHourRange(selectedSlot.hour)} (Daire ${selectedSlot.reservation!.apartmentNo}) için kullanılmayan rezervasyon bildiriminiz yönetime iletildi.`
       );
       onClose();
     } catch (err) {
       setSubmitError(
-        err instanceof ApiError ? err.message : 'İhbar gönderilirken bir hata oluştu.'
+        err instanceof ApiError ? err.message : 'Bildirim gönderilirken bir hata oluştu.'
       );
     } finally {
       setSubmitting(false);
@@ -159,7 +159,7 @@ export function NoShowReportModal({
                 <Clock className="w-5 h-5" aria-hidden="true" />
               </div>
               <p className="text-xs sm:text-sm font-bold text-slate-900">
-                Şu an ihbar edilebilecek aktif rezervasyon yok
+                Şu an bildirilebilecek aktif rezervasyon yok
               </p>
               <p className="text-xs text-slate-500 leading-relaxed">
                 Yalnızca bugün başlangıç saati gelmiş ve başka bir daireye ait aktif rezervasyonlar için bildirim oluşturulabilir.
@@ -266,7 +266,7 @@ export function NoShowReportModal({
               disabled={submitting || loadingSlots || reportableSlots.length === 0 || !selectedSlot}
               className="min-h-[48px] px-4 py-2.5 text-xs font-semibold text-white bg-amber-700 hover:bg-amber-800 disabled:opacity-50 rounded-xl transition-colors whitespace-nowrap cursor-pointer"
             >
-              {submitting ? 'Gönderiliyor...' : 'Yöneticiye İhbarı Gönder'}
+              {submitting ? 'Gönderiliyor...' : 'Yöneticiye Bildir'}
             </button>
           </div>
         </form>

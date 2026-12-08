@@ -2,9 +2,9 @@ export type PlayType = 'match' | 'solo_training';
 
 export type ReservationStatus = 'active' | 'cancelled_ontime' | 'cancelled_late';
 
-export type PenaltyType = 'late_cancellation' | 'non_resident_violation';
+export type PenaltyType = 'late_cancellation' | 'no_show' | 'non_resident_violation';
 
-export type PenaltyAction = 'warning' | 'ban_7d' | 'ban_30d';
+export type PenaltyAction = 'warning' | 'ban_7d' | 'ban_10d' | 'ban_30d';
 
 export type PartnerFormat = 'match' | 'training' | 'rally';
 
@@ -75,7 +75,8 @@ export interface ApartmentSummary {
   visiblePasscode?: string | null;
   banUntilMs: number | null;
   banReason: string | null;
-  lateCancelsLast15d: number;
+  lateCancelsThisMonth: number;
+  noShowsThisMonth: number;
   nonResidentViolations: number;
   activeReservation: ReservationItem | null;
 }

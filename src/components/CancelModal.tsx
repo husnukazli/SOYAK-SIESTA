@@ -20,7 +20,8 @@ interface CancelTarget {
 interface CancelModalProps {
   target: CancelTarget | null;
   nowMs: number;
-  lateCancelsLast15d: number;
+  lateCancelsThisMonth: number;
+  noShowsThisMonth: number;
   token: string;
   onClose: () => void;
   onCancelled: (message: string, isLate: boolean) => void;
@@ -29,7 +30,8 @@ interface CancelModalProps {
 export function CancelModal({
   target,
   nowMs,
-  lateCancelsLast15d,
+  lateCancelsThisMonth,
+  noShowsThisMonth,
   token,
   onClose,
   onCancelled,
@@ -42,8 +44,10 @@ export function CancelModal({
   const remainingMs = target.startMs - nowMs;
   const policy = getCancelPolicyStatus(target.startMs, target.createdAtMs, nowMs);
   const isAlreadyStarted = policy.isAlreadyStarted;
+  const isLastMinuteNoShow = policy.isLastMinuteNoShow;
   const isLate = policy.isLate;
-  const willTriggerBan = isLate && lateCancelsLast15d >= 1;
+  const willTriggerLateBan = isLate && lateCancelsThisMonth >= 2;
+  const willTriggerNoShowBan = isLastMinuteNoShow && noShowsThisMonth >= 1;
 
   const handleConfirm = async () => {
     setLoading(true);
@@ -101,10 +105,26 @@ export function CancelModal({
             <div className="p-3.5 bg-red-50 border border-red-200 rounded-2xl text-xs text-red-800">
               Başlangıç saati gelmiş veya geçmiş rezervasyonlar iptal edilemez.
             </div>
+          ) : isLastMinuteNoShow ? (
+            <div className="p-4 rounded-2xl border text-xs space-y-1.5 bg-red-50 border-red-200 text-red-900">
+              <div className="flex items-center gap-2 font-semibold">
+                <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>
+                  {willTriggerNoShowBan
+                    ? 'Son 30 Dk İptali (No-Show) — 10 Gün Kısıtlama Uygulanacak'
+                    : 'Son 30 Dakika İptali — No-Show Sayılacak'}
+                </span>
+              </div>
+              <p className="leading-relaxed">
+                {willTriggerNoShowBan
+                  ? 'Başlangıca 30 dakikadan az kaldığı için bu işlem No-Show sayılır. Bu ay içinde zaten No-Show kaydınız bulunduğu için dairenize 10 gün rezervasyon kısıtlaması uygulanacaktır.'
+                  : 'Başlangıca 30 dakikadan az kaldığı için geç iptal süresi sona ermiştir. Saat takvimden boşa düşer ancak işlem bu ayki No-Show sicilinize ilk uyarı olarak işlenir; aynı ay içinde tekrarı halinde 10 gün rezervasyon hakkı iptal edilir (haklar her ayın 1’inde sıfırlanır).'}
+              </p>
+            </div>
           ) : isLate ? (
             <div
               className={`p-4 rounded-2xl border text-xs space-y-1.5 ${
-                willTriggerBan
+                willTriggerLateBan
                   ? 'bg-red-50 border-red-200 text-red-900'
                   : 'bg-amber-50 border-amber-200 text-amber-900'
               }`}
@@ -112,15 +132,15 @@ export function CancelModal({
               <div className="flex items-center gap-2 font-semibold">
                 <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
                 <span>
-                  {willTriggerBan
-                    ? 'Geç İptal — 1 Haftalık Kısıtlama Uygulanacak'
-                    : `Geç İptal Uyarısı (${policy.cutoffHours} Saatten Az Süre)`}
+                  {willTriggerLateBan
+                    ? 'Bu Ay 3. Geç İptal — 1 Haftalık (7 Gün) Kısıtlama Uygulanacak'
+                    : `Geç İptal Uyarısı (Bu Ay ${lateCancelsThisMonth + 1}/2 · ${policy.cutoffHours} Saatten Az)`}
                 </span>
               </div>
               <p className="leading-relaxed">
-                {willTriggerBan
-                  ? 'Son 15 gün içinde zaten 1 geç iptal kaydınız bulunuyor. Bu rezervasyonu şimdi iptal etmeniz halinde dairenize 1 haftalık rezervasyon hakkı iptali uygulanacaktır.'
-                  : `Rezervasyon saatine ${policy.cutoffHours} saatten az süre kaldığı için bu işlem geç iptal sayılacaktır. 15 günlük süreçteki ilk geç iptal için uyarı verilir; tekrarı halinde 1 haftalık rezervasyon hakkı iptal edilir.`}
+                {willTriggerLateBan
+                  ? 'Bu ay içinde zaten 2 geç iptal uyarınız bulunuyor. Bu rezervasyonu şimdi iptal etmeniz halinde dairenize 1 haftalık (7 gün) rezervasyon hakkı iptali uygulanacaktır.'
+                  : `Rezervasyon saatine ${policy.cutoffHours} saatten az (30 dakikadan fazla) süre kaldığı için bu işlem geç iptal sayılacaktır. Aynı ay içindeki ilk 2 geç iptalde uyarı verilir; 3. geç iptalde 1 hafta (7 gün) rezervasyon hakkı iptal edilir (haklar her ayın 1’inde sıfırlanır).`}
               </p>
             </div>
           ) : (
@@ -128,7 +148,7 @@ export function CancelModal({
               <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-700" aria-hidden="true" />
               <p className="leading-relaxed">
                 {policy.bookedInsideGraceWindow
-                  ? 'Son 3 saat içinde yapılan rezervasyonlarda başlangıca 1 saatten fazla süre bulunduğu için iptal işlemi cezasız yapılacaktır.'
+                  ? 'Son 3 saat içinde yapılan rezervasyonlarda tolerans süresi içinde olduğunuz için iptal işlemi cezasız yapılacaktır.'
                   : 'Başlangıç saatine 3 saatten fazla süre bulunduğu için iptal işlemi cezasız yapılacaktır.'}
               </p>
             </div>
@@ -153,13 +173,15 @@ export function CancelModal({
               disabled={loading || isAlreadyStarted}
               onClick={handleConfirm}
               className={`min-h-[48px] px-5 py-2.5 text-xs font-semibold text-white rounded-xl transition-colors whitespace-nowrap disabled:opacity-50 cursor-pointer ${
-                isLate
+                isLastMinuteNoShow || isLate
                   ? 'bg-red-700 hover:bg-red-800'
                   : 'bg-slate-900 hover:bg-slate-800'
               }`}
             >
               {loading
                 ? 'İptal Ediliyor...'
+                : isLastMinuteNoShow
+                ? 'No-Show İptalini Onayla'
                 : isLate
                 ? 'Geç İptali Onayla'
                 : 'İptal Et'}

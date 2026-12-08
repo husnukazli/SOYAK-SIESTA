@@ -257,12 +257,22 @@ export function BookingModal({
                   <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
                   <p className="leading-relaxed font-medium">
                     {isUnderOneHour ? (
-                      <>
-                        Oyun saatine{' '}
-                        <strong className="font-bold tabular-nums">{remainingMinutes} dakika</strong>{' '}
-                        kalmıştır. Rezervasyonu iptal ettiğinizde bu işlem{' '}
-                        <strong className="font-bold">geç iptal</strong> sayılacaktır. Emin misiniz?
-                      </>
+                      remainingMinutes <= 30 ? (
+                        <>
+                          Oyun saatine{' '}
+                          <strong className="font-bold tabular-nums">{remainingMinutes} dakika</strong>{' '}
+                          kalmıştır. Başlangıca 30 dakikadan az kaldığı için iptal ettiğinizde bu işlem{' '}
+                          <strong className="font-bold">No-Show</strong> sayılacaktır. Emin misiniz?
+                        </>
+                      ) : (
+                        <>
+                          Oyun saatine{' '}
+                          <strong className="font-bold tabular-nums">{remainingMinutes} dakika</strong>{' '}
+                          kalmıştır. Başlangıca 30 dakika kalana dek (ilk 10 dakika hariç) iptal işlemi{' '}
+                          <strong className="font-bold">geç iptal</strong>, son 30 dakikada ise{' '}
+                          <strong className="font-bold">No-Show</strong> sayılır. Emin misiniz?
+                        </>
+                      )
                     ) : (
                       <>
                         Bu kullanım saati başlamış durumdadır; rezervasyon sonrası iptal
@@ -287,8 +297,8 @@ export function BookingModal({
               {isUnderOneHour || isAlreadyStartedSlot
                 ? 'Onay sonrası rezervasyonunuzu 2 hatırlatıcı ile ajandanıza ekleyebilirsiniz.'
                 : isInsideThreeHourWindow
-                ? 'Son 3 saat içinde yapılan rezervasyonlar başlangıca 1 saat kalaya kadar cezasız iptal edilebilir. Onay sonrası rezervasyonunuzu ajandanıza ekleyebilirsiniz.'
-                : 'Başlangıç saatinden 3 saat öncesine kadar cezasız iptal edilebilir. Onay sonrası rezervasyonunuzu 2 hatırlatıcı ile ajandanıza ekleyebilirsiniz.'}
+                ? 'Son 3 saat içinde yapılan rezervasyonlar başlangıca 1 saat kalaya kadar cezasız iptal edilebilir (son 30 dk iptalleri No-Show sayılır).'
+                : 'Başlangıç saatinden 3 saat öncesine kadar cezasız iptal edilebilir (son 30 dk iptalleri No-Show sayılır). Onay sonrası ajandanıza ekleyebilirsiniz.'}
             </p>
 
             {reservedByOtherApt && (

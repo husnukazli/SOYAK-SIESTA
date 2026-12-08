@@ -137,13 +137,16 @@ export function AdminConsoleView({
   const [customResetApt, setCustomResetApt] = useState<string | null>(null);
   const [customResetValue, setCustomResetValue] = useState('');
 
-  // Violation logging & filtering
+  // Violation & No-Show logging & filtering
+  const [violationKind, setViolationKind] = useState<'non_resident_violation' | 'no_show'>(
+    'non_resident_violation'
+  );
   const [violationApt, setViolationApt] = useState('');
   const [violationNote, setViolationNote] = useState('');
   const [violationFee, setViolationFee] = useState('');
   const [violationResId, setViolationResId] = useState<string>('');
   const [penaltyTypeFilter, setPenaltyTypeFilter] = useState<
-    'all' | 'late_cancellation' | 'non_resident_violation'
+    'all' | 'late_cancellation' | 'no_show' | 'non_resident_violation'
   >('all');
   const [penaltyRange, setPenaltyRange] = useState<TimeRangePreset>('30d');
   const [penaltyCustomStart, setPenaltyCustomStart] = useState('');
@@ -542,6 +545,7 @@ export function AdminConsoleView({
   const missingPasswordCount = apartments.filter((a) => !a.hasPassword).length;
   const selectedViolationApt = apartments.find((a) => a.apartmentNo === violationApt);
   const isRepeatViolation = (selectedViolationApt?.nonResidentViolations ?? 0) >= 1;
+  const isRepeatNoShow = (selectedViolationApt?.noShowsThisMonth ?? 0) >= 1;
 
   const handleCleanupUnassigned = async () => {
     setActionError(null);
@@ -631,19 +635,31 @@ export function AdminConsoleView({
     setActionError(null);
     setActionSuccess(null);
     try {
-      const res = await api.adminLogViolation(session.token, {
-        apartmentNo: violationApt,
-        reservationId: violationResId ? Number(violationResId) : null,
-        note: violationNote.trim() || undefined,
-        feeAmount: isRepeatViolation && violationFee.trim() ? violationFee.trim() : undefined,
-      });
-      setViolationNote('');
-      setViolationFee('');
-      setViolationResId('');
-      setActionSuccess(res.note);
+      if (violationKind === 'no_show') {
+        const res = await api.adminLogNoShow(session.token, {
+          apartmentNo: violationApt,
+          reservationId: violationResId ? Number(violationResId) : null,
+          note: violationNote.trim() || undefined,
+        });
+        setViolationNote('');
+        setViolationFee('');
+        setViolationResId('');
+        setActionSuccess(res.note);
+      } else {
+        const res = await api.adminLogViolation(session.token, {
+          apartmentNo: violationApt,
+          reservationId: violationResId ? Number(violationResId) : null,
+          note: violationNote.trim() || undefined,
+          feeAmount: isRepeatViolation && violationFee.trim() ? violationFee.trim() : undefined,
+        });
+        setViolationNote('');
+        setViolationFee('');
+        setViolationResId('');
+        setActionSuccess(res.note);
+      }
       await fetchOverview();
     } catch (err) {
-      setActionError(err instanceof ApiError ? err.message : 'İhlal kaydedilemedi.');
+      setActionError(err instanceof ApiError ? err.message : 'Kayıt işlenemedi.');
     }
   };
 
@@ -764,11 +780,38 @@ export function AdminConsoleView({
     }
   };
 
+  const handleApplyNoShowPenalty = async (report: NoShowReportItem) => {
+    setActionError(null);
+    setActionSuccess(null);
+    setUpdatingNoShowId(report.id);
+    try {
+      const adminNote = (noShowAdminNotes[report.id] ?? '').trim();
+      const baseNote = `Kullanılmayan rezervasyon (No-Show) tespiti (${report.dateStr} ${formatHourRange(
+        report.hour
+      )}) · İhbar: Daire ${report.reporterApartmentNo}${
+        adminNote ? ` · Yönetici Notu: ${adminNote}` : report.note ? ` · Not: ${report.note}` : ''
+      }`;
+      const res = await api.adminLogNoShow(session.token, {
+        apartmentNo: report.reportedApartmentNo,
+        reportId: report.id,
+        reservationId: report.reservationId,
+        note: baseNote,
+      });
+      setActionSuccess(res.note);
+      await fetchOverview();
+    } catch (err) {
+      setActionError(err instanceof ApiError ? err.message : 'No-Show cezası işlenemedi.');
+    } finally {
+      setUpdatingNoShowId(null);
+    }
+  };
+
   const handleSendNoShowToViolation = (report: NoShowReportItem) => {
+    setViolationKind('non_resident_violation');
     setViolationApt(report.reportedApartmentNo);
     setViolationResId(report.reservationId ? String(report.reservationId) : '');
     setViolationNote(
-      `Kullanılmayan rezervasyon ihbarı (${report.dateStr} ${formatHourRange(report.hour)}) · İhbar eden: Daire ${report.reporterApartmentNo}${
+      `Kullanılmayan rezervasyon bildirimi (${report.dateStr} ${formatHourRange(report.hour)}) · Bildiren: Daire ${report.reporterApartmentNo}${
         report.note ? ` · Not: ${report.note}` : ''
       }`
     );
@@ -938,7 +981,7 @@ export function AdminConsoleView({
           : '';
       const noShowSuffix =
         res.counts.noShowReports && res.counts.noShowReports > 0
-          ? `, ${res.counts.noShowReports} ihbar`
+          ? `, ${res.counts.noShowReports} boş kort bildirimi`
           : '';
       setActionSuccess(
         `Yedek geri yüklendi: ${res.counts.apartments} daire, ${res.counts.reservations} rezervasyon, ${res.counts.penalties} yaptırım, ${res.counts.partnerPosts} oyun arkadaşı ilanı${closureSuffix}${noShowSuffix}.`
@@ -1038,7 +1081,7 @@ export function AdminConsoleView({
               { id: 'apartments', label: 'Daireler', Icon: Building2, badge: 0 },
               { id: 'reservations', label: 'Rezervasyonlar', Icon: CalendarDays, badge: 0 },
               { id: 'closures', label: 'Kort Kapatma', Icon: Lock, badge: 0 },
-              { id: 'noshows', label: 'İhbarlar', Icon: Flag, badge: pendingNoShowCount },
+              { id: 'noshows', label: 'Bildirimler', Icon: Flag, badge: pendingNoShowCount },
               { id: 'violations', label: 'İhlal / İptaller', Icon: ShieldAlert, badge: 0 },
               { id: 'stats', label: 'İstatistikler', Icon: BarChart3, badge: 0 },
             ] as const
@@ -1077,10 +1120,10 @@ export function AdminConsoleView({
             </div>
             <div>
               <p className="font-bold">
-                {pendingNoShowCount} adet yeni &ldquo;Kullanılmayan Rezervasyon&rdquo; ihbarı bekliyor
+                {pendingNoShowCount} adet yeni &ldquo;Kullanılmayan Rezervasyon&rdquo; bildirimi bekliyor
               </p>
               <p className="text-[11px] text-amber-900">
-                İhbar detaylarını incelemek ve işlem yapmak için ihbarlar bölümünü açabilirsiniz.
+                Bildirim detaylarını incelemek ve işlem yapmak için Bildirimler bölümünü açabilirsiniz.
               </p>
             </div>
           </div>
@@ -1089,7 +1132,7 @@ export function AdminConsoleView({
             onClick={() => setSubTab('noshows')}
             className="min-h-[38px] px-3.5 py-2 text-xs font-semibold text-white bg-amber-700 hover:bg-amber-800 rounded-xl whitespace-nowrap shrink-0 cursor-pointer"
           >
-            İhbarları Gör →
+            Bildirimleri Gör →
           </button>
         </div>
       )}
@@ -1304,8 +1347,10 @@ export function AdminConsoleView({
                               {apt.residentLabel}
                             </p>
                             <p className="text-[11px] text-slate-500 mt-0.5">
-                              15G Geç İptal:{' '}
-                              <strong className="font-mono">{apt.lateCancelsLast15d}</strong>
+                              Aylık Geç İptal:{' '}
+                              <strong className="font-mono">{apt.lateCancelsThisMonth}</strong>
+                              {' · '}Aylık No-Show:{' '}
+                              <strong className="font-mono">{apt.noShowsThisMonth}</strong>
                               {' · '}Sakini İhlali:{' '}
                               <strong className="font-mono">{apt.nonResidentViolations}</strong>
                             </p>
@@ -1463,7 +1508,8 @@ export function AdminConsoleView({
                       <tr>
                         <th className="px-5 py-3 font-medium">Daire / Blok</th>
                         <th className="px-5 py-3 font-medium">Daire Şifresi</th>
-                        <th className="px-5 py-3 font-medium">15G Geç İptal</th>
+                        <th className="px-5 py-3 font-medium">Aylık Geç İptal</th>
+                        <th className="px-5 py-3 font-medium">Aylık No-Show</th>
                         <th className="px-5 py-3 font-medium">Sakini İhlali</th>
                         <th className="px-5 py-3 font-medium">Durum</th>
                         <th className="px-5 py-3 font-medium text-right">İşlemler</th>
@@ -1523,7 +1569,10 @@ export function AdminConsoleView({
                               )}
                             </td>
                             <td className="px-5 py-3.5 font-mono text-slate-700">
-                              {apt.lateCancelsLast15d}
+                              {apt.lateCancelsThisMonth} / 2
+                            </td>
+                            <td className="px-5 py-3.5 font-mono text-slate-700">
+                              {apt.noShowsThisMonth} / 1
                             </td>
                             <td className="px-5 py-3.5 font-mono text-slate-700">
                               {apt.nonResidentViolations}
@@ -2146,7 +2195,7 @@ export function AdminConsoleView({
             <div className="space-y-0.5">
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="font-display text-base font-bold text-slate-900">
-                  Kullanılmayan Rezervasyon İhbarları
+                  Kullanılmayan Rezervasyon Bildirimleri
                 </h2>
                 {pendingNoShowCount > 0 && (
                   <span className="px-2 py-0.5 rounded-full bg-red-600 text-white font-mono text-[11px] font-bold">
@@ -2209,8 +2258,8 @@ export function AdminConsoleView({
                 </p>
                 <p className="text-[11px]">
                   {overview?.emailNotificationsConfigured
-                    ? 'Yeni rezervasyon, iptal, geç iptal, kullanılmayan rezervasyon ihbarı ve her gece 00:00 (TSİ) tam JSON yedeği tanımlı yönetici e-posta adresine gönderilir.'
-                    : 'Yeni rezervasyon, iptal, geç iptal, ihbar ve gece 00:00 JSON yedeği için Render Environment ayarlarına RESEND_API_KEY ve ADMIN_NOTIFICATION_EMAIL değerlerini ekleyin.'}
+                    ? 'Yeni rezervasyon, iptal, geç iptal, kullanılmayan rezervasyon bildirimi ve her gece 00:00 (TSİ) tam JSON yedeği tanımlı yönetici e-posta adresine gönderilir.'
+                    : 'Yeni rezervasyon, iptal, geç iptal, boş kort bildirimi ve gece 00:00 JSON yedeği için Render Environment ayarlarına RESEND_API_KEY ve ADMIN_NOTIFICATION_EMAIL değerlerini ekleyin.'}
                 </p>
               </div>
             </div>
@@ -2233,8 +2282,8 @@ export function AdminConsoleView({
                 </div>
                 <p className="text-sm font-bold text-slate-900">
                   {noShowFilter === 'pending'
-                    ? 'Bekleyen kullanılmayan rezervasyon ihbarı yok'
-                    : 'Seçili filtreye uygun ihbar kaydı bulunmuyor'}
+                    ? 'Bekleyen kullanılmayan rezervasyon bildirimi yok'
+                    : 'Seçili filtreye uygun bildirim kaydı bulunmuyor'}
                 </p>
                 <p className="text-xs text-slate-500">
                   Sakinler ana sayfadaki &ldquo;Kullanılmayan Rezervasyon Bildir&rdquo; butonundan bildirim gönderdiğinde burada listelenir.
@@ -2276,7 +2325,7 @@ export function AdminConsoleView({
                             </strong>{' '}
                             <span className="text-slate-400">·</span>{' '}
                             <span className="text-slate-600">
-                              İhbar Eden:{' '}
+                              Bildiren:{' '}
                               <strong className="font-semibold text-slate-900">
                                 Daire {r.reporterApartmentNo}
                               </strong>
@@ -2322,11 +2371,20 @@ export function AdminConsoleView({
                               <button
                                 type="button"
                                 disabled={isBusy}
+                                onClick={() => handleApplyNoShowPenalty(r)}
+                                className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-red-700 hover:bg-red-800 disabled:opacity-50 rounded-xl cursor-pointer"
+                              >
+                                <ShieldAlert className="w-3.5 h-3.5" aria-hidden="true" />
+                                <span>No-Show Ceza İşle</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isBusy}
                                 onClick={() => handleUpdateNoShowStatus(r.id, 'reviewed')}
                                 className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 rounded-xl cursor-pointer"
                               >
                                 <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-                                <span>İncelendi İşaretle</span>
+                                <span>Sadece İncelendi İşaretle</span>
                               </button>
                               <button
                                 type="button"
@@ -2342,10 +2400,10 @@ export function AdminConsoleView({
                           <button
                             type="button"
                             onClick={() => handleSendNoShowToViolation(r)}
-                            className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-red-800 bg-red-50 hover:bg-red-100 border border-red-200 rounded-xl cursor-pointer"
+                            className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl cursor-pointer"
                           >
                             <ShieldAlert className="w-3.5 h-3.5" aria-hidden="true" />
-                            <span>İhlal Kaydına Aktar</span>
+                            <span>Sakini İhlali Formuna Aktar</span>
                           </button>
                         </div>
 
@@ -2393,18 +2451,44 @@ export function AdminConsoleView({
             onSubmit={handleLogViolation}
             className="lg:col-span-5 bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4"
           >
-            <div className="space-y-1">
+            <div className="space-y-2">
               <h2 className="font-display text-base font-bold text-slate-900">
-                Daire Sakini İhlali Kaydet
+                Yaptırım / İhlal Kaydet
               </h2>
+              <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 border border-slate-200 rounded-xl">
+                <button
+                  type="button"
+                  onClick={() => setViolationKind('non_resident_violation')}
+                  className={`min-h-[36px] px-2.5 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
+                    violationKind === 'non_resident_violation'
+                      ? 'bg-slate-900 text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Sakini İhlali (Kalıcı)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViolationKind('no_show')}
+                  className={`min-h-[36px] px-2.5 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
+                    violationKind === 'no_show'
+                      ? 'bg-slate-900 text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  No-Show / Gelmeme (Aylık)
+                </button>
+              </div>
               <p className="text-xs text-slate-600 leading-relaxed">
-                Kortu kullananlar arasında ilgili daire sakini bulunmadığının tespitinde ilk seferde uyarı, tekrarında 1 ay rezervasyon iptali ve yönetim inisiyatifinde ücretli ceza uygulanır.
+                {violationKind === 'no_show'
+                  ? 'Güvenlik kart kontrolü veya komşu bildirimiyle korta gelmediği tespit edilen daireye aynı ay içinde ilkinde uyarı, tekrarında 10 gün rezervasyon kısıtlaması uygulanır (her ayın 1’inde sıfırlanır).'
+                  : 'Kortu kullananlar arasında ilgili daire sakini bulunmadığının tespitinde yalnızca ilk seferde uyarı (aylık sıfırlanmaz), sonraki her tekrarda 1 ay (30 gün) rezervasyon iptali ve yönetim inisiyatifinde ücretli ceza uygulanır.'}
               </p>
             </div>
 
             {apartments.length === 0 ? (
               <div className="p-4 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900">
-                İhlal kaydı girebilmek için önce &ldquo;Daireler&rdquo; sekmesinden en az bir daire eklemelisiniz.
+                Kayıt girebilmek için önce &ldquo;Daireler&rdquo; sekmesinden en az bir daire eklemelisiniz.
               </div>
             ) : (
               <>
@@ -2420,25 +2504,43 @@ export function AdminConsoleView({
                   >
                     {apartments.map((a) => (
                       <option key={a.apartmentNo} value={a.apartmentNo}>
-                        {a.residentLabel} (Önceki İhlal: {a.nonResidentViolations})
+                        {a.residentLabel} (
+                        {violationKind === 'no_show'
+                          ? `Bu Ay No-Show: ${a.noShowsThisMonth}`
+                          : `Sakini İhlali: ${a.nonResidentViolations}`}
+                        )
                       </option>
                     ))}
                   </select>
                 </div>
 
-                <div
-                  className={`p-3 rounded-xl border text-xs ${
-                    isRepeatViolation
-                      ? 'bg-red-50 border-red-200 text-red-900'
-                      : 'bg-amber-50 border-amber-200 text-amber-900'
-                  }`}
-                >
-                  {isRepeatViolation
-                    ? 'Bu dairenin daha önce ihlal kaydı bulunuyor. Kayıt sonrası 1 aylık rezervasyon hakkı iptal edilecek ve varsa ücretli ceza işlenecektir.'
-                    : 'Bu dairenin ilk ihlal tespiti olacaktır. Sistem otomatik olarak Uyarı kaydı oluşturacaktır.'}
-                </div>
+                {violationKind === 'no_show' ? (
+                  <div
+                    className={`p-3 rounded-xl border text-xs ${
+                      isRepeatNoShow
+                        ? 'bg-red-50 border-red-200 text-red-900'
+                        : 'bg-amber-50 border-amber-200 text-amber-900'
+                    }`}
+                  >
+                    {isRepeatNoShow
+                      ? 'Bu dairenin bu takvim ayı içinde No-Show kaydı bulunuyor. Kayıt sonrası 10 günlük rezervasyon kısıtlaması uygulanacaktır.'
+                      : 'Bu dairenin bu ayki ilk No-Show tespiti olacaktır. Sistem otomatik olarak Uyarı kaydı oluşturacaktır.'}
+                  </div>
+                ) : (
+                  <div
+                    className={`p-3 rounded-xl border text-xs ${
+                      isRepeatViolation
+                        ? 'bg-red-50 border-red-200 text-red-900'
+                        : 'bg-amber-50 border-amber-200 text-amber-900'
+                    }`}
+                  >
+                    {isRepeatViolation
+                      ? 'Bu dairenin daha önce daire sakini ihlali kaydı bulunuyor (aylık sıfırlanmaz). Kayıt sonrası 1 aylık (30 gün) rezervasyon hakkı iptal edilecek ve varsa ücretli ceza işlenecektir.'
+                      : 'Bu dairenin ilk ihlal tespiti olacaktır. Sistem otomatik olarak Uyarı kaydı oluşturacaktır.'}
+                  </div>
+                )}
 
-                {isRepeatViolation && (
+                {violationKind === 'non_resident_violation' && isRepeatViolation && (
                   <div className="space-y-1.5">
                     <label htmlFor="v-fee" className="block text-xs font-semibold text-slate-700">
                       Ücretli Ceza Tutarı / Karar (Yönetim İnisiyatifi - Opsiyonel)
@@ -2470,14 +2572,14 @@ export function AdminConsoleView({
 
                 <div className="space-y-1.5">
                   <label htmlFor="v-note" className="block text-xs font-semibold text-slate-700">
-                    Denetim Notu
+                    Denetim / Tespit Notu
                   </label>
                   <textarea
                     id="v-note"
                     rows={3}
                     value={violationNote}
                     onChange={(e) => setViolationNote(e.target.value)}
-                    placeholder="Tespit tarihi, saat ve saha görevlisi gözlemi..."
+                    placeholder="Tespit tarihi, saat, güvenlik veya saha görevlisi gözlemi..."
                     className="w-full p-3 border border-slate-300 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-emerald-700"
                   />
                 </div>
@@ -2486,7 +2588,11 @@ export function AdminConsoleView({
                   type="submit"
                   className="min-h-[48px] w-full py-2.5 text-xs font-semibold text-white bg-red-700 hover:bg-red-800 rounded-xl transition-colors cursor-pointer"
                 >
-                  {isRepeatViolation
+                  {violationKind === 'no_show'
+                    ? isRepeatNoShow
+                      ? 'Tekrar No-Show ve 10 Gün Kısıtlama Uygula'
+                      : 'İlk No-Show Uyarısı Kaydet'
+                    : isRepeatViolation
                     ? 'Tekrar İhlal ve 1 Ay Kısıtlama Uygula'
                     : 'İlk Tespit Uyarısı Kaydet'}
                 </button>
@@ -2498,13 +2604,14 @@ export function AdminConsoleView({
             <div className="px-5 py-4 border-b border-slate-200 bg-slate-50 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="font-display text-sm font-bold text-slate-900">
-                  İhlal ve Geç İptal Kayıtları ({filteredPenalties.length})
+                  İhlal, No-Show ve Geç İptal Kayıtları ({filteredPenalties.length})
                 </h2>
-                <div className="flex items-center gap-1 p-1 bg-white border border-slate-200 rounded-xl">
+                <div className="flex flex-wrap items-center gap-1 p-1 bg-white border border-slate-200 rounded-xl">
                   {(
                     [
                       { id: 'all', label: 'Tümü' },
                       { id: 'late_cancellation', label: 'Geç İptal' },
+                      { id: 'no_show', label: 'No-Show' },
                       { id: 'non_resident_violation', label: 'Sakini İhlali' },
                     ] as const
                   ).map((f) => (
@@ -2536,7 +2643,7 @@ export function AdminConsoleView({
 
             {filteredPenalties.length === 0 ? (
               <div className="p-6 text-xs sm:text-sm text-slate-500">
-                Seçili filtreye uygun ihlal veya geç iptal yaptırımı bulunmuyor.
+                Seçili filtreye uygun ihlal, No-Show veya geç iptal yaptırımı bulunmuyor.
               </div>
             ) : (
               <div className="divide-y divide-slate-200">
@@ -2558,12 +2665,16 @@ export function AdminConsoleView({
                         <span className={p.action === 'warning' ? 'text-amber-800' : 'text-red-800'}>
                           {p.type === 'late_cancellation'
                             ? 'Geç İptal'
+                            : p.type === 'no_show'
+                            ? 'No-Show'
                             : 'Daire Sakini İhlali'}{' '}
                           (
                           {p.action === 'warning'
                             ? 'Uyarı'
                             : p.action === 'ban_7d'
                             ? '1 Hafta Ban'
+                            : p.action === 'ban_10d'
+                            ? '10 Gün Ban'
                             : '1 Ay Ban'}
                           )
                         </span>
@@ -2980,7 +3091,7 @@ export function AdminConsoleView({
                     <strong className="font-mono">
                       {(pendingRestore.payload.data.noShowReports ?? []).length}
                     </strong>{' '}
-                    ihbar kaydını yükleyecektir.
+                    boş kort bildirim kaydını yükleyecektir.
                   </p>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">

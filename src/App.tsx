@@ -462,7 +462,7 @@ export default function App() {
         }}
         purposeHint={
           pendingNoShowReport
-            ? 'Kullanılmayan rezervasyon ihbarı göndermek için daire girişi yapmalısınız.'
+            ? 'Kullanılmayan rezervasyon bildirimi göndermek için daire girişi yapmalısınız.'
             : null
         }
       />
@@ -502,7 +502,8 @@ export default function App() {
         <CancelModal
           target={cancelTarget}
           nowMs={schedule?.nowMs ?? Date.now()}
-          lateCancelsLast15d={schedule?.residentSummary?.lateCancelsLast15d ?? 0}
+          lateCancelsThisMonth={schedule?.residentSummary?.lateCancelsThisMonth ?? 0}
+          noShowsThisMonth={schedule?.residentSummary?.noShowsThisMonth ?? 0}
           token={session.token}
           onClose={() => setCancelTarget(null)}
           onCancelled={(message, isLate) => {

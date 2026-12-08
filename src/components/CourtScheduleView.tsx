@@ -416,15 +416,17 @@ export function CourtScheduleView({
                   </span>
                 </div>
                 <div className="bg-slate-50 border border-slate-200 rounded-xl p-2.5">
-                  <span className="block text-[10px] font-medium text-slate-500">15G Geç İptal</span>
+                  <span className="block text-[10px] font-medium text-slate-500">Aylık Geç İptal</span>
                   <span
                     className={`font-mono text-xs sm:text-sm font-bold block mt-0.5 ${
-                      residentSummary.lateCancelsLast15d > 0
+                      residentSummary.lateCancelsThisMonth >= 2
+                        ? 'text-red-700'
+                        : residentSummary.lateCancelsThisMonth > 0
                         ? 'text-amber-700'
                         : 'text-slate-900'
                     }`}
                   >
-                    {residentSummary.lateCancelsLast15d} / 2
+                    {residentSummary.lateCancelsThisMonth} / 2
                   </span>
                 </div>
               </div>

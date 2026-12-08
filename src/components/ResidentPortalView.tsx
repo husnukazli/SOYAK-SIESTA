@@ -74,7 +74,7 @@ export function ResidentPortalView({
           Daire Rezervasyonları ve Ceza Durumu
         </h1>
         <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-          Aktif rezervasyonunuzu görüntülemek, iptal etmek veya 15 günlük geç iptal ve kullanım kayıtlarınızı incelemek için daire şifrenizle giriş yapın.
+          Aktif rezervasyonunuzu görüntülemek, iptal etmek veya aylık geç iptal, No-Show ve kullanım kayıtlarınızı incelemek için daire şifrenizle giriş yapın.
         </p>
         <div className="pt-2">
           <button
@@ -118,6 +118,7 @@ export function ResidentPortalView({
     ? getCancelPolicyStatus(activeRes.startMs, activeRes.createdAtMs, nowMs)
     : null;
   const canCancelActive = activeRes ? !cancelPolicy?.isAlreadyStarted : false;
+  const isLastMinuteNoShowWindow = cancelPolicy?.isLastMinuteNoShow ?? false;
   const isLateWindow = cancelPolicy?.isLate ?? false;
 
   return (
@@ -128,7 +129,7 @@ export function ResidentPortalView({
             {apartment.residentLabel} · Kayıtlarım
           </h1>
           <p className="text-xs text-slate-500 mt-1">
-            Son 15 günlük geç iptal ve daire sakini denetim siciliniz
+            Bu takvim ayı geç iptal / No-Show kotanız (ayın 1’inde sıfırlanır) ve kalıcı daire sakini siciliniz
           </p>
         </div>
         <button
@@ -200,7 +201,7 @@ export function ResidentPortalView({
         <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-2.5">
           <div
             className={`w-9 h-9 rounded-xl flex items-center justify-center ${
-              apartment.lateCancelsLast15d > 0
+              apartment.lateCancelsThisMonth > 0
                 ? 'bg-amber-100 text-amber-800'
                 : 'bg-slate-100 text-slate-700'
             }`}
@@ -208,17 +209,17 @@ export function ResidentPortalView({
             <Clock className="w-5 h-5" aria-hidden="true" />
           </div>
           <div>
-            <span className="text-[11px] font-medium text-slate-500">15G Geç İptal</span>
+            <span className="text-[11px] font-medium text-slate-500">Bu Ay Geç İptal</span>
             <p
               className={`font-mono text-base sm:text-lg font-bold mt-0.5 ${
-                apartment.lateCancelsLast15d >= 2
+                apartment.lateCancelsThisMonth >= 2
                   ? 'text-red-700'
-                  : apartment.lateCancelsLast15d === 1
+                  : apartment.lateCancelsThisMonth === 1
                   ? 'text-amber-700'
                   : 'text-slate-900'
               }`}
             >
-              {apartment.lateCancelsLast15d} / 2
+              {apartment.lateCancelsThisMonth} / 2
             </p>
           </div>
         </div>
@@ -226,7 +227,7 @@ export function ResidentPortalView({
         <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-2.5">
           <div
             className={`w-9 h-9 rounded-xl flex items-center justify-center ${
-              apartment.nonResidentViolations > 0
+              apartment.noShowsThisMonth > 0 || apartment.nonResidentViolations > 0
                 ? 'bg-red-100 text-red-700'
                 : 'bg-slate-100 text-slate-700'
             }`}
@@ -234,17 +235,18 @@ export function ResidentPortalView({
             <UserX className="w-5 h-5" aria-hidden="true" />
           </div>
           <div>
-            <span className="text-[11px] font-medium text-slate-500">Sakini İhlali</span>
+            <span className="text-[11px] font-medium text-slate-500">Bu Ay No-Show / İhlal</span>
             <p
               className={`font-mono text-base sm:text-lg font-bold mt-0.5 ${
-                apartment.nonResidentViolations >= 2
+                apartment.noShowsThisMonth >= 1 || apartment.nonResidentViolations >= 1
                   ? 'text-red-700'
-                  : apartment.nonResidentViolations === 1
-                  ? 'text-amber-700'
                   : 'text-slate-900'
               }`}
             >
-              {apartment.nonResidentViolations}
+              {apartment.noShowsThisMonth} / 1{' '}
+              <span className="text-xs font-normal text-slate-500">
+                (İhlal: {apartment.nonResidentViolations})
+              </span>
             </p>
           </div>
         </div>
@@ -273,9 +275,19 @@ export function ResidentPortalView({
                       : 'Eşli / Grup Maçı'}
                   </span>
                   <span aria-hidden="true">·</span>
-                  <span className={isLateWindow ? 'text-amber-700 font-semibold' : 'text-slate-500'}>
+                  <span
+                    className={
+                      isLastMinuteNoShowWindow
+                        ? 'text-red-700 font-semibold'
+                        : isLateWindow
+                        ? 'text-amber-700 font-semibold'
+                        : 'text-slate-500'
+                    }
+                  >
                     {canCancelActive && cancelPolicy
-                      ? isLateWindow
+                      ? isLastMinuteNoShowWindow
+                        ? `Başlangıca ${formatRemainingDuration(activeRes.startMs - nowMs)} (Son 30 Dk — No-Show)`
+                        : isLateWindow
                         ? `Başlangıca ${formatRemainingDuration(activeRes.startMs - nowMs)} (Geç İptal)`
                         : `Cezasız iptale ${formatRemainingDuration(cancelPolicy.msUntilPenaltyFreeDeadline)}`
                       : 'Kullanım saati devam ediyor'}
@@ -338,13 +350,17 @@ export function ResidentPortalView({
                     <span className={p.action === 'warning' ? 'text-amber-800' : 'text-red-800'}>
                       {p.type === 'late_cancellation'
                         ? 'Geç İptal'
+                        : p.type === 'no_show'
+                        ? 'No-Show (Gelmeme / Son 30 Dk)'
                         : 'Daire Sakini Bulunmayan Kullanım'}
                       {' · '}
                       {p.action === 'warning'
                         ? 'Uyarı'
                         : p.action === 'ban_7d'
-                        ? '1 Hafta Kısıtlama'
-                        : '1 Ay Kısıtlama'}
+                        ? '1 Hafta (7 Gün) Kısıtlama'
+                        : p.action === 'ban_10d'
+                        ? '10 Gün Kısıtlama'
+                        : '1 Ay (30 Gün) Kısıtlama'}
                     </span>
                     {p.feeAmount && (
                       <span className="font-mono text-red-800">· Ceza: {p.feeAmount}</span>

@@ -1,5 +1,9 @@
 import type { ClosureReasonType, PlayType, SlotEligibility } from '../shared/types.ts';
-import { FREE_CANCEL_HOURS, LATE_BOOKING_FREE_CANCEL_HOURS } from '../shared/cancelPolicy.ts';
+import {
+  FREE_CANCEL_HOURS,
+  LATE_BOOKING_FREE_CANCEL_HOURS,
+  NO_SHOW_CANCEL_CUTOFF_MINUTES,
+} from '../shared/cancelPolicy.ts';
 import {
   COURT_CLOSE_HOUR,
   getCourtHoursLabelForDate,
@@ -16,6 +20,7 @@ export {
   getCourtOpenHourForDate,
   isWeekendDateStr,
   LATE_BOOKING_FREE_CANCEL_HOURS,
+  NO_SHOW_CANCEL_CUTOFF_MINUTES,
   WEEKDAY_OPEN_HOUR,
   WEEKEND_OPEN_HOUR,
 };
@@ -23,8 +28,10 @@ export const COURT_OPEN_HOUR = WEEKDAY_OPEN_HOUR;
 export const PRIME_HOURS = new Set([18, 19, 20]);
 export const PRIME_OVERRIDE_HOUR = 15;
 export const MAX_BOOKING_DAYS_AHEAD = 6;
-export const LATE_CANCEL_WINDOW_DAYS = 15;
+export const LATE_CANCEL_WARNING_LIMIT = 2;
 export const LATE_CANCEL_BAN_DAYS = 7;
+export const NO_SHOW_WARNING_LIMIT = 1;
+export const NO_SHOW_BAN_DAYS = 10;
 export const VIOLATION_BAN_DAYS = 30;
 
 export interface IstanbulClock {
@@ -75,6 +82,15 @@ export function getSlotBoundsMs(dateStr: string, hour: number): { startMs: numbe
   const startMs = Date.parse(`${dateStr}T${pad2(hour)}:00:00+03:00`);
   const endMs = startMs + 60 * 60 * 1000;
   return { startMs, endMs };
+}
+
+/**
+ * Returns the epoch ms for the 1st of the current calendar month at 00:00 TSİ.
+ */
+export function getIstanbulMonthStartMs(referenceMs: number = Date.now()): number {
+  const clock = getIstanbulClock(referenceMs);
+  const yearMonth = clock.dateStr.slice(0, 7);
+  return Date.parse(`${yearMonth}-01T00:00:00+03:00`);
 }
 
 export function shiftDateStr(dateStr: string, deltaDays: number): string {
