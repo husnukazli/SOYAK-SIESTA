@@ -18,12 +18,18 @@ import {
   Lock,
   MapPin,
   ShieldAlert,
+  Snowflake,
   Sun,
   UserCheck,
   Wind,
   Wrench,
   XCircle,
 } from 'lucide-react';
+import {
+  FestiveHollyAccent,
+  NewYearFestiveBanner,
+  NewYearThemeToggleButton,
+} from './NewYearDecor';
 import {
   addDaysToDateStr,
   formatHourRange,
@@ -60,6 +66,8 @@ interface CourtScheduleViewProps {
   onRequestNoShowReport: () => void;
   onSelectSlotToBook: (slot: ScheduleSlot) => void;
   onSelectSlotToCancel: (slot: ScheduleSlot) => void;
+  newYearTheme: boolean;
+  onToggleNewYearTheme: () => void;
 }
 
 const COURT_IMAGE_PATH = courtVenueImg;
@@ -91,6 +99,8 @@ export function CourtScheduleView({
   onRequestNoShowReport,
   onSelectSlotToBook,
   onSelectSlotToCancel,
+  newYearTheme,
+  onToggleNewYearTheme,
 }: CourtScheduleViewProps) {
   const [imgError, setImgError] = useState(false);
   const [weatherDay, setWeatherDay] = useState<'today' | 'tomorrow'>('today');
@@ -150,11 +160,23 @@ export function CourtScheduleView({
 
   return (
     <div className="space-y-4 sm:space-y-5">
+      {/* Selectable Home-Page New Year Theme Toggle */}
+      <NewYearThemeToggleButton
+        enabled={newYearTheme}
+        onToggle={onToggleNewYearTheme}
+      />
+
+      {newYearTheme && <NewYearFestiveBanner />}
+
       {/* Compact 2-Row İzmir Karşıyaka Weather Bar (Bugün / Yarın Switcher) */}
       {weather?.available && (
         <section
           aria-label="İzmir Karşıyaka Hava Durumu"
-          className="bg-white border border-slate-200 rounded-2xl px-3.5 py-2.5 sm:px-4 sm:py-3 space-y-2"
+          className={`rounded-2xl px-3.5 py-2.5 sm:px-4 sm:py-3 space-y-2 border transition-colors ${
+            newYearTheme
+              ? 'bg-[#fffdf9] border-amber-200/90 shadow-sm'
+              : 'bg-white border-slate-200'
+          }`}
         >
           {/* Row 1: Bugün/Yarın Toggle + Inline Daily Summary on the Same Line */}
           <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
@@ -203,7 +225,11 @@ export function CourtScheduleView({
                 />
                 <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs sm:text-sm">
                   <span className="inline-flex items-center gap-1 font-semibold text-slate-600">
-                    <MapPin className="w-3.5 h-3.5 text-emerald-700 shrink-0" aria-hidden="true" />
+                    {newYearTheme ? (
+                      <FestiveHollyAccent className="w-4 h-4 shrink-0" />
+                    ) : (
+                      <MapPin className="w-3.5 h-3.5 text-emerald-700 shrink-0" aria-hidden="true" />
+                    )}
                     <span>{weather.locationLabel}</span>
                   </span>
                   <span className="font-mono text-sm sm:text-base font-bold text-slate-900 tabular-nums">
@@ -311,7 +337,13 @@ export function CourtScheduleView({
 
       {/* Top Android-Style Live Court Status + Venue Tile */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-stretch">
-        <div className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 flex flex-col justify-between gap-4">
+        <div
+          className={`lg:col-span-7 border rounded-2xl p-4 sm:p-6 flex flex-col justify-between gap-4 transition-colors ${
+            newYearTheme
+              ? 'bg-[#fffdf9] border-amber-200/90 shadow-sm'
+              : 'bg-white border-slate-200'
+          }`}
+        >
           <div className="flex items-start gap-3.5">
             <div
               className={`w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 border ${
@@ -443,7 +475,11 @@ export function CourtScheduleView({
         </div>
 
         {/* Venue Photo Card */}
-        <div className="lg:col-span-5 bg-slate-900 border border-slate-200 rounded-2xl overflow-hidden h-36 sm:h-44 lg:h-auto lg:min-h-[172px] relative">
+        <div
+          className={`lg:col-span-5 bg-slate-900 border rounded-2xl overflow-hidden h-36 sm:h-44 lg:h-auto lg:min-h-[172px] relative ${
+            newYearTheme ? 'border-amber-300/70 shadow-sm' : 'border-slate-200'
+          }`}
+        >
           {!imgError ? (
             <img
               src={COURT_IMAGE_PATH}
@@ -459,7 +495,10 @@ export function CourtScheduleView({
             </div>
           )}
           <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-slate-950/90 via-slate-950/45 to-transparent p-3.5 sm:p-4 text-white">
-            <p className="text-[11px] text-slate-200">Yoğun Saat Kuralı</p>
+            <p className="inline-flex items-center gap-1.5 text-[11px] text-amber-200 font-semibold">
+              {newYearTheme && <FestiveHollyAccent className="w-4 h-4 shrink-0" />}
+              <span>{newYearTheme ? 'Kış & Yılbaşı Kort Programı · Yoğun Saat' : 'Yoğun Saat Kuralı'}</span>
+            </p>
             <p className="font-mono text-xs sm:text-sm font-semibold mt-0.5">
               18:00 - 21:00 · Üst üste 2 gün kapalı (15:00 sonrası boşsa açık)
             </p>
@@ -471,15 +510,23 @@ export function CourtScheduleView({
       <section aria-label="Gün seçimi" className="space-y-3.5">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
           <div>
-            <h2 className="font-display text-base sm:text-lg font-bold text-slate-900">
+            <h2
+              className={`font-display text-base sm:text-lg font-bold ${
+                newYearTheme ? 'text-amber-50' : 'text-slate-900'
+              }`}
+            >
               {formatTurkishDateFull(selectedDate)}
             </h2>
-            <p className="text-xs text-slate-500">
+            <p className={`text-xs ${newYearTheme ? 'text-emerald-100/85' : 'text-slate-500'}`}>
               Bir saat kutusuna dokunarak rezervasyon veya iptal işlemini başlatın
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[11px] font-medium text-slate-600">
+          <div
+            className={`flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[11px] font-medium ${
+              newYearTheme ? 'text-emerald-50/95' : 'text-slate-600'
+            }`}
+          >
             <span className="inline-flex items-center gap-1.5">
               <span className="w-3 h-3 rounded bg-white border border-slate-300 inline-block" />
               Müsait
@@ -513,14 +560,22 @@ export function CourtScheduleView({
                 onClick={() => onSelectDate(tab.dateStr)}
                 className={`min-w-[82px] min-h-[56px] px-3 py-2 rounded-2xl border text-left transition-all whitespace-nowrap shrink-0 cursor-pointer flex flex-col justify-center ${
                   active
-                    ? 'bg-emerald-700 border-emerald-700 text-white shadow-xs'
+                    ? newYearTheme
+                      ? 'bg-gradient-to-br from-red-600 via-red-700 to-rose-800 border-2 border-amber-300 text-white shadow-[0_3px_0_0_#b45309]'
+                      : 'bg-emerald-700 border-emerald-700 text-white shadow-xs'
+                    : newYearTheme
+                    ? 'bg-[#fffdf9] border-amber-200/90 text-slate-800 hover:border-red-400'
                     : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'
                 }`}
               >
                 <span className="block text-xs font-bold leading-tight">{tab.topLabel}</span>
                 <span
                   className={`block font-mono text-[11px] leading-tight mt-1 ${
-                    active ? 'text-emerald-100' : 'text-slate-500'
+                    active
+                      ? newYearTheme
+                        ? 'text-amber-100'
+                        : 'text-emerald-100'
+                      : 'text-slate-500'
                   }`}
                 >
                   {tab.bottomLabel}
@@ -623,26 +678,38 @@ export function CourtScheduleView({
                 (canBook || canResidentClickGuest || isAdminOpenView);
 
               const cardClasses = isOwn
-                ? 'bg-emerald-50 border-2 border-emerald-600 shadow-[0_3px_0_0_#059669] hover:shadow-[0_4px_0_0_#047857] active:translate-y-[1px] active:shadow-[0_1px_0_0_#047857] text-slate-900'
+                ? newYearTheme
+                  ? 'bg-gradient-to-br from-emerald-50 via-[#fffdf6] to-amber-50 border-2 border-amber-500 shadow-[0_3px_0_0_#d97706] hover:shadow-[0_4px_0_0_#b45309] active:translate-y-[1px] active:shadow-[0_1px_0_0_#b45309] text-slate-900'
+                  : 'bg-emerald-50 border-2 border-emerald-600 shadow-[0_3px_0_0_#059669] hover:shadow-[0_4px_0_0_#047857] active:translate-y-[1px] active:shadow-[0_1px_0_0_#047857] text-slate-900'
                 : isClosed
-                ? 'bg-slate-200/80 border-[1.5px] border-slate-400 shadow-[0_3px_0_0_#94a3b8] text-slate-900'
+                ? 'bg-slate-200/95 border-[1.5px] border-slate-400 shadow-[0_3px_0_0_#94a3b8] text-slate-900'
                 : slot.reservation
-                ? 'bg-rose-50/95 border-[1.5px] border-rose-300 shadow-[0_3px_0_0_#fda4af] text-slate-900'
+                ? newYearTheme
+                  ? 'bg-rose-50 border-[1.5px] border-rose-300 shadow-[0_3px_0_0_#e11d48] text-slate-900'
+                  : 'bg-rose-50 border-[1.5px] border-rose-300 shadow-[0_3px_0_0_#fda4af] text-slate-900'
                 : slot.isPast
-                ? 'bg-slate-100/85 border border-slate-300/80 shadow-[0_2px_0_0_#cbd5e1] text-slate-400'
+                ? newYearTheme
+                  ? 'bg-slate-100/95 border border-slate-300 shadow-[0_2px_0_0_#cbd5e1] text-slate-500'
+                  : 'bg-slate-100/85 border border-slate-300/80 shadow-[0_2px_0_0_#cbd5e1] text-slate-400'
                 : isOpenPrime
-                ? `bg-cyan-50/95 border-[1.5px] border-cyan-400 shadow-[0_3px_0_0_#22d3ee] text-slate-900 ${
+                ? `bg-cyan-50 border-[1.5px] border-cyan-400 shadow-[0_3px_0_0_#22d3ee] text-slate-900 ${
                     isInteractive
                       ? 'hover:border-cyan-600 hover:shadow-[0_4px_0_0_#0891b2] active:translate-y-[1px] active:shadow-[0_1px_0_0_#0891b2]'
                       : ''
                   }`
                 : canBook || canResidentClickGuest || isAdminOpenView
-                ? `bg-white border-[1.5px] border-slate-300 shadow-[0_3px_0_0_#cbd5e1] text-slate-900 ${
+                ? `${
+                    newYearTheme
+                      ? 'bg-[#fffdf8] border-[1.5px] border-amber-300/90 border-t-[3px] border-t-red-600 shadow-[0_3px_0_0_#fbbf24] text-slate-900'
+                      : 'bg-white border-[1.5px] border-slate-300 shadow-[0_3px_0_0_#cbd5e1] text-slate-900'
+                  } ${
                     isInteractive
-                      ? 'hover:border-emerald-600 hover:shadow-[0_4px_0_0_#10b981] active:translate-y-[1px] active:shadow-[0_1px_0_0_#10b981]'
+                      ? newYearTheme
+                        ? 'hover:border-red-500 hover:shadow-[0_4px_0_0_#dc2626] active:translate-y-[1px] active:shadow-[0_1px_0_0_#dc2626]'
+                        : 'hover:border-emerald-600 hover:shadow-[0_4px_0_0_#10b981] active:translate-y-[1px] active:shadow-[0_1px_0_0_#10b981]'
                       : ''
                   }`
-                : 'bg-amber-50/75 border-[1.5px] border-amber-300 shadow-[0_3px_0_0_#fcd34d] text-slate-700';
+                : 'bg-amber-50 border-[1.5px] border-amber-300 shadow-[0_3px_0_0_#fcd34d] text-slate-700';
 
               const iconBoxClasses = isOwn
                 ? 'bg-emerald-700 text-white'
@@ -805,9 +872,14 @@ export function CourtScheduleView({
                         {slot.eligibility?.reason || 'Rezervasyon kapalı'}
                       </p>
                     ) : (
-                      <p className="text-xs font-semibold text-emerald-800">
-                        Müsait
-                        {slot.eligibility?.primeOverrideUsed ? ' · 15:00 Açık' : ''}
+                      <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-800">
+                        {newYearTheme && (
+                          <Snowflake className="w-3.5 h-3.5 text-red-600 shrink-0" aria-hidden="true" />
+                        )}
+                        <span>
+                          Müsait
+                          {slot.eligibility?.primeOverrideUsed ? ' · 15:00 Açık' : ''}
+                        </span>
                       </p>
                     )}
                   </div>

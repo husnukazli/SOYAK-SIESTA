@@ -6,6 +6,7 @@ import { BookingModal } from './components/BookingModal';
 import { CancelModal } from './components/CancelModal';
 import { CourtScheduleView } from './components/CourtScheduleView';
 import { Header, type ActiveTab } from './components/Header';
+import { NewYearLedGarlandFrame, NewYearSnowfall } from './components/NewYearDecor';
 import { NoShowReportModal } from './components/NoShowReportModal';
 import { PartnerBoardView } from './components/PartnerBoardView';
 import { ResidentPortalView } from './components/ResidentPortalView';
@@ -41,8 +42,19 @@ function getInitialActiveTab(): ActiveTab {
   return 'schedule';
 }
 
+const NEW_YEAR_THEME_KEY = 'soyak_new_year_theme';
+
+function getInitialNewYearTheme(): boolean {
+  try {
+    return window.localStorage.getItem(NEW_YEAR_THEME_KEY) !== 'false';
+  } catch {
+    return true;
+  }
+}
+
 export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>(getInitialActiveTab);
+  const [newYearTheme, setNewYearTheme] = useState<boolean>(getInitialNewYearTheme);
   const [session, setSession] = useState<AuthSession | null>(null);
   const [authRestoring, setAuthRestoring] = useState<boolean>(true);
   const [authStatus, setAuthStatus] = useState<AuthStatusResponse | null>(null);
@@ -108,6 +120,14 @@ export default function App() {
       // Ignore storage access restrictions
     }
   }, [activeTab]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(NEW_YEAR_THEME_KEY, newYearTheme ? 'true' : 'false');
+    } catch {
+      // Ignore storage access restrictions
+    }
+  }, [newYearTheme]);
 
   useEffect(() => {
     loadAuthStatus();
@@ -322,8 +342,23 @@ export default function App() {
   const effectiveTab: ActiveTab =
     session?.role === 'resident' && activeTab === 'admin' ? 'schedule' : activeTab;
 
+  const isHomeNewYear = effectiveTab === 'schedule' && newYearTheme;
+
   return (
-    <div className="min-h-screen flex flex-col bg-slate-100/70 text-slate-900">
+    <div
+      className={`min-h-screen flex flex-col relative transition-colors duration-300 ${
+        isHomeNewYear
+          ? 'bg-[#082119] bg-[radial-gradient(ellipse_at_top,_rgba(185,28,28,0.32),_rgba(20,83,45,0.45)_45%,_transparent_80%)] text-slate-900'
+          : 'bg-slate-100/70 text-slate-900'
+      }`}
+    >
+      {isHomeNewYear && (
+        <>
+          <NewYearSnowfall />
+          <NewYearLedGarlandFrame />
+        </>
+      )}
+
       <Header
         activeTab={effectiveTab}
         onSelectTab={handleSelectTab}
@@ -335,9 +370,14 @@ export default function App() {
         }}
         onLogout={handleLogout}
         adminPendingNoShows={adminPendingNoShows}
+        isFestiveHome={isHomeNewYear}
       />
 
-      <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 pt-4 sm:pt-7 pb-24 md:pb-8">
+      <main
+        className={`relative z-20 flex-1 max-w-7xl w-full mx-auto pt-4 sm:pt-7 pb-24 md:pb-8 ${
+          isHomeNewYear ? 'px-5 sm:px-8 lg:px-10' : 'px-3 sm:px-6 lg:px-8'
+        }`}
+      >
         {toast && (
           <div
             role="status"
@@ -385,6 +425,8 @@ export default function App() {
             onRequestNoShowReport={handleRequestNoShowReport}
             onSelectSlotToBook={(slot) => setBookingSlot(slot)}
             onSelectSlotToCancel={handleSlotToCancel}
+            newYearTheme={newYearTheme}
+            onToggleNewYearTheme={() => setNewYearTheme((prev) => !prev)}
           />
         )}
 
@@ -435,13 +477,23 @@ export default function App() {
           ))}
       </main>
 
-      <footer className="hidden md:block border-t border-slate-200 bg-white">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500">
+      <footer
+        className={`hidden md:block relative z-20 border-t transition-colors duration-300 ${
+          isHomeNewYear
+            ? 'border-emerald-800/70 bg-[#09211b] text-emerald-100/80'
+            : 'border-slate-200 bg-white text-slate-500'
+        }`}
+      >
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
           <span>Soyak Siesta Tenis Kortu · Hafta içi 08:00 - 23:00 · Hafta sonu 10:00 - 23:00</span>
           <button
             type="button"
             onClick={() => handleSelectTab('rules')}
-            className="text-slate-600 hover:text-slate-900 underline cursor-pointer"
+            className={`underline cursor-pointer ${
+              isHomeNewYear
+                ? 'text-amber-200 hover:text-amber-100'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
           >
             Kullanım Esaslarını Görüntüle
           </button>

@@ -18,6 +18,7 @@ interface HeaderProps {
   onOpenResidentLogin: () => void;
   onLogout: () => void;
   adminPendingNoShows?: number;
+  isFestiveHome?: boolean;
 }
 
 const LOGO_URL = '/assets/aistudio/image_457df46a.png';
@@ -29,6 +30,7 @@ export function Header({
   onOpenResidentLogin,
   onLogout,
   adminPendingNoShows = 0,
+  isFestiveHome = false,
 }: HeaderProps) {
   const isResident = session?.role === 'resident';
 
@@ -49,7 +51,23 @@ export function Header({
 
   return (
     <>
-      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200">
+      <header
+        className={`sticky top-0 z-30 backdrop-blur-md border-b ${
+          isFestiveHome
+            ? 'bg-[#fffdf9]/95 border-amber-200/80'
+            : 'bg-white/95 border-slate-200'
+        }`}
+      >
+        {isFestiveHome && (
+          <div
+            aria-hidden="true"
+            className="h-[3px] w-full"
+            style={{
+              background:
+                'repeating-linear-gradient(135deg, #dc2626 0px, #dc2626 10px, #ffffff 10px, #ffffff 18px, #16a34a 18px, #16a34a 28px, #ffffff 28px, #ffffff 36px)',
+            }}
+          />
+        )}
         <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-3 sm:gap-6">
           {/* Brand Logo Box */}
           <button

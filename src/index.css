@@ -25,6 +25,63 @@
   }
 }
 
+@keyframes ny-snowfall {
+  0% {
+    transform: translate3d(-8px, -8vh, 0);
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.48;
+  }
+  85% {
+    opacity: 0.42;
+  }
+  100% {
+    transform: translate3d(16px, 105vh, 0);
+    opacity: 0;
+  }
+}
+
+@keyframes ny-twinkle {
+  0%, 100% {
+    opacity: 0.58;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes ny-glow-fade {
+  0%, 100% {
+    opacity: 0.22;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.ny-snowflake {
+  animation-name: ny-snowfall;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+  will-change: transform, opacity;
+}
+
+.ny-bulb {
+  animation: ny-twinkle 4.8s ease-in-out infinite;
+}
+
+.ny-ornament {
+  /* Stationary serene baubles — no distracting sway */
+}
+
+.ny-glow-item {
+  animation-name: ny-glow-fade;
+  animation-timing-function: ease-in-out;
+  animation-iteration-count: infinite;
+  will-change: opacity;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
